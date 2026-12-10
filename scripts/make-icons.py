@@ -5,7 +5,7 @@
 
 Writes:
   assets/icon-source.png            1024x1024 app icon (then run: npx tauri icon assets/icon-source.png)
-  src-tauri/icons/tray/*.png        monochrome tray icons (black = macOS template, white = Windows/Linux)
+  src-tauri/icons/tray/*.png        tray icons (black = macOS template, white = Windows/Linux, *-alert-* = with badge)
 """
 import math, os, struct, zlib
 
@@ -96,6 +96,22 @@ def make_tray():
             write_png(os.path.join(ROOT, "src-tauri/icons/tray", f"{name}-{variant}.png"), 64, 64, png)
 
 
+def make_tray_alert():
+    """Same glyphs with a badge (top right, cut out of the glyph with a ring).
+    -dark  = black glyph + black badge (macOS template image: only the shape counts)
+    -light = white glyph + red badge (Windows / Linux, no template tinting)"""
+    for name, fn in (("rack", glyph_rack), ("stack", glyph_stack), ("drive", glyph_drive)):
+        for variant, col, badge in (("dark", (0, 0, 0), (0, 0, 0)), ("light", (255, 255, 255), (255, 59, 48))):
+            def px(x, y, aa, fn=fn, col=col, badge=badge):
+                r, g, b, a = fn(x, y, aa, col)
+                ring = cov(sd_circle(x, y, 0.76, 0.24, 0.235), aa)
+                a *= 1 - ring
+                dot = cov(sd_circle(x, y, 0.76, 0.24, 0.175), aa)
+                return over((r, g, b, a), badge + (dot,))
+            png = render(64, px)
+            write_png(os.path.join(ROOT, "src-tauri/icons/tray", f"{name}-alert-{variant}.png"), 64, 64, png)
+
+
 # ---- app icon -------------------------------------------------------------------------------
 def app_icon(x, y, aa):
     bg = cov(sd_rrect(x, y, 0.5, 0.5, 0.46, 0.46, 0.2), aa)
@@ -114,5 +130,6 @@ def app_icon(x, y, aa):
 
 if __name__ == "__main__":
     make_tray()
+    make_tray_alert()
     write_png(os.path.join(ROOT, "assets/icon-source.png"), 1024, 1024, render(1024, app_icon))
     print("done")

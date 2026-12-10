@@ -2,15 +2,22 @@
 
 use crate::arp;
 use crate::config::{self, AppConfig, ServerConfig};
+use crate::ctxmenu::{self, CustomizeTarget, MenuLabels};
+use crate::detect::{DownEvent, EventKind};
 use crate::panel;
 use crate::proxmox::ProxmoxClient;
 use crate::refresh::{self, Snapshot};
-use crate::state::AppState;
+use crate::state::{AppState, Labels};
+use crate::stats::{self, LiveData};
+use crate::terminal::{self, Job, TerminalInfo};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 pub fn config_path(app: &AppHandle) -> PathBuf {
@@ -20,14 +27,15 @@ pub fn config_path(app: &AppHandle) -> PathBuf {
         .join("config.json")
 }
 
+/// Loads the config; SF Symbol icon names left by an old import are converted (and the file rewritten).
 pub fn load_config(app: &AppHandle) -> AppConfig {
-    config::load_from(&config_path(app))
+    config::load_and_migrate(&config_path(app))
 }
 
 fn store_config(app: &AppHandle, cfg: &AppConfig) -> Result<(), String> {
     config::save_to(&config_path(app), cfg)?;
-    app.state::<AppState>().pinned.store(cfg.pinned, Ordering::SeqCst);
-    panel::set_tray_icon(app, &cfg.menu_bar_icon);
+    panel::apply_pin(app, cfg.pinned);
+    panel::update_tray(app);
     let _ = app.emit("config-changed", ());
     request_refresh(app, true);
     Ok(())
@@ -46,6 +54,18 @@ pub fn request_refresh(app: &AppHandle, force: bool) {
     st.wake.notify_one();
 }
 
+/// Title and body of the notification for an event, with the texts the UI pushed.
+pub fn notif_text(l: &Labels, e: &DownEvent) -> (String, String) {
+    match e.kind {
+        EventKind::Stopped => (l.notif_stopped.replace("{name}", &e.name), l.notif_server.replace("{server}", &e.server)),
+        EventKind::NoResponse => (
+            l.notif_no_response.replace("{name}", &e.name),
+            l.notif_server_error.replace("{server}", &e.server).replace("{error}", &e.detail),
+        ),
+        EventKind::Gone => (l.notif_no_response.replace("{name}", &e.name), l.notif_gone.clone()),
+    }
+}
+
 async fn run_refresh(app: &AppHandle) {
     let st = app.state::<AppState>();
     {
@@ -58,19 +78,37 @@ async fn run_refresh(app: &AppHandle) {
     let mut cache = std::mem::take(&mut *st.probe_cache.lock().unwrap());
     let sections = refresh::build_sections(&cfg, &arp_table, &mut cache).await;
     *st.probe_cache.lock().unwrap() = cache;
+
+    // Down detection: one OS notification per transition, flags until running again.
+    let (events, flagged) = {
+        let mut d = st.detector.lock().unwrap();
+        let ev = d.update(&sections, &cfg.names);
+        (ev, d.flagged())
+    };
+    if cfg.notifications && !events.is_empty() {
+        let labels = st.labels.lock().unwrap().clone();
+        for e in &events {
+            let (title, body) = notif_text(&labels, e);
+            let _ = app.notification().builder().title(title).body(body).show();
+        }
+    }
+
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).ok();
-    let mut s = st.snapshot.lock().unwrap();
-    *s = Snapshot { sections, last_update: now_ms, loading: false };
-    *st.last_refresh.lock().unwrap() = Some(Instant::now());
-    let _ = app.emit("snapshot", &*s);
+    {
+        let mut s = st.snapshot.lock().unwrap();
+        *s = Snapshot { sections, last_update: now_ms, loading: false, flagged };
+        *st.last_refresh.lock().unwrap() = Some(Instant::now());
+        let _ = app.emit("snapshot", &*s);
+    }
+    panel::update_tray(app); // alert variant / taskbar theme
 }
 
-/// Background loop: refresh now, then every `refreshSeconds` or when woken up.
+/// Background loop: refresh now, then every `refreshSeconds` (also while the panel is hidden) or when woken up.
 pub fn spawn_refresh_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             run_refresh(&app).await;
-            let secs = load_config(&app).refresh_seconds.max(60) as u64;
+            let secs = load_config(&app).refresh_seconds.max(300) as u64;
             let st = app.state::<AppState>();
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
@@ -87,38 +125,59 @@ pub fn get_config(app: AppHandle) -> AppConfig {
     load_config(&app).redacted()
 }
 
+/// Saves what the Settings window edits (see `AppConfig::apply_settings`).
 #[tauri::command]
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     let previous = load_config(&app);
-    let mut cfg = config;
-    cfg.merge_secrets_from(&previous);
-    // Keys the UI does not know (e.g. pinnedOrigin) survive a save.
-    for (k, v) in previous.extra {
-        cfg.extra.entry(k).or_insert(v);
+    let cfg = previous.apply_settings(&config);
+    if cfg.servers != previous.servers || cfg.docker_hosts != previous.docker_hosts {
+        // Removed servers must not produce "went down" notifications.
+        *app.state::<AppState>().detector.lock().unwrap() = Default::default();
     }
     store_config(&app, &cfg)?;
     Ok(cfg.redacted())
 }
 
+/// Opens the OS file picker for a configuration file; returns the path or None if cancelled.
+#[tauri::command]
+pub async fn pick_config_file(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().add_filter("JSON", &["json"]).blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// Replaces the whole config with a file in HomeLab Tray or ProxmoxBar format (secrets included).
 #[tauri::command]
 pub fn import_config_from_file(app: AppHandle, path: String) -> Result<AppConfig, String> {
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let cfg = config::import_proxmoxbar(&text)?;
+    let cfg = config::import_config(&text)?;
+    *app.state::<AppState>().detector.lock().unwrap() = Default::default();
     store_config(&app, &cfg)?;
     Ok(cfg.redacted())
 }
 
-/// Path of the ProxmoxBar config if this is macOS and the file exists.
+/// Save dialog, then writes the complete config WITH the token secrets (0600 on unix).
 #[tauri::command]
-pub fn proxmoxbar_config_path() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home = std::env::var("HOME").ok()?;
-        let p = PathBuf::from(home).join("Library/Application Support/ProxmoxBar/config.json");
-        return p.is_file().then(|| p.to_string_lossy().into_owned());
-    }
-    #[cfg(not(target_os = "macos"))]
-    None
+pub async fn export_config(app: AppHandle) -> Result<Option<String>, String> {
+    let cfg = load_config(&app);
+    let json = config::export_json(&cfg)?;
+    let handle = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .dialog()
+            .file()
+            .set_file_name("homelab-tray-config.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    config::write_private_file(&path, json.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -126,8 +185,80 @@ pub fn set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     let mut cfg = load_config(&app);
     cfg.pinned = pinned;
     config::save_to(&config_path(&app), &cfg)?;
-    app.state::<AppState>().pinned.store(pinned, Ordering::SeqCst);
+    panel::apply_pin(&app, pinned);
     let _ = app.emit("config-changed", ());
+    Ok(())
+}
+
+// ---- customize ---------------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_customize_target(state: State<'_, AppState>) -> Option<CustomizeTarget> {
+    state.customize_target.lock().unwrap().clone()
+}
+
+/// Empty strings remove the entry. `url` / `ip` / `gpu` are only sent for guests.
+#[tauri::command]
+pub fn save_customization(
+    app: AppHandle,
+    key: String,
+    name: String,
+    icon: String,
+    url: Option<String>,
+    ip: Option<String>,
+    gpu: Option<String>,
+) -> Result<(), String> {
+    let mut cfg = load_config(&app);
+    apply_customization(&mut cfg, &key, &name, &icon, url.as_deref(), ip.as_deref(), gpu.as_deref())?;
+    config::save_to(&config_path(&app), &cfg)?;
+    let _ = app.emit("config-changed", ());
+    request_refresh(&app, true);
+    Ok(())
+}
+
+fn set_or_remove(map: &mut HashMap<String, String>, key: &str, value: &str) {
+    let v = value.trim();
+    if v.is_empty() {
+        map.remove(key);
+    } else {
+        map.insert(key.to_string(), v.to_string());
+    }
+}
+
+fn check_http(label: &str, v: &str) -> Result<(), String> {
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(());
+    }
+    let u = reqwest::Url::parse(v).map_err(|e| format!("{label}: {e}"))?;
+    if u.scheme() == "http" || u.scheme() == "https" { Ok(()) } else { Err(format!("{label}: only http(s)")) }
+}
+
+pub fn apply_customization(
+    cfg: &mut AppConfig,
+    key: &str,
+    name: &str,
+    icon: &str,
+    url: Option<&str>,
+    ip: Option<&str>,
+    gpu: Option<&str>,
+) -> Result<(), String> {
+    for (l, v) in [("URL", url), ("GPU", gpu)] {
+        if let Some(v) = v {
+            check_http(l, v)?;
+        }
+    }
+    set_or_remove(&mut cfg.names, key, name);
+    set_or_remove(&mut cfg.icons, key, icon);
+    if let Some(u) = url {
+        set_or_remove(&mut cfg.url_overrides, key, u);
+    }
+    if let Some(i) = ip {
+        set_or_remove(&mut cfg.ip_overrides, key, i);
+    }
+    if let Some(g) = gpu {
+        set_or_remove(&mut cfg.gpu_monitors, key, g);
+    }
     Ok(())
 }
 
@@ -141,6 +272,14 @@ pub fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
 #[tauri::command]
 pub fn refresh_now(app: AppHandle) {
     request_refresh(&app, true);
+}
+
+/// Live stats of the expanded rows (ids: "srv:<serverId>" or "<serverId>/<vmid>").
+#[tauri::command]
+pub async fn get_live(app: AppHandle, ids: Vec<String>) -> HashMap<String, LiveData> {
+    let cfg = load_config(&app);
+    let snap = app.state::<AppState>().snapshot.lock().unwrap().clone();
+    stats::fetch_live(&cfg, &snap, ids).await
 }
 
 /// Connects once and returns the SHA-256 fingerprint of the server certificate (trust on first use:
@@ -164,6 +303,23 @@ pub async fn test_connection(app: AppHandle, server: ServerConfig) -> Result<usi
         .or_else(|| previous.server(&server.id).and_then(|p| p.token_secret.clone()));
     let client = ProxmoxClient::new(&server, secret, true).map_err(|e| e.code())?;
     client.check().await.map_err(|e| e.code())
+}
+
+// ---- SSH / terminals ---------------------------------------------------------------------------
+
+/// Installed terminals of this OS.
+#[tauri::command]
+pub fn list_terminals() -> Vec<TerminalInfo> {
+    terminal::list_terminals()
+}
+
+/// Opens a terminal that creates ~/.ssh/id_ed25519 if needed and copies it to user@host
+/// (the user types the password once).
+#[tauri::command]
+pub fn setup_ssh_key(app: AppHandle, host: String, user: Option<String>) -> Result<(), String> {
+    let user = user.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into());
+    let cfg = load_config(&app);
+    terminal::run(&cfg.terminal_app, &Job::KeySetup { user, host })
 }
 
 // ---- windows / system --------------------------------------------------------------------------
@@ -201,6 +357,12 @@ pub fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Native context menu for a row (the UI sends the translated labels).
+#[tauri::command]
+pub fn show_context_menu(app: AppHandle, kind: String, id: String, parent: Option<String>, labels: MenuLabels) -> Result<(), String> {
+    ctxmenu::show(&app, &kind, &id, parent.as_deref(), &labels)
+}
+
 /// Resizes the panel to fit its content (height capped at 80% of the monitor).
 #[tauri::command]
 pub fn resize_panel(app: AppHandle, width: f64, height: f64) {
@@ -220,20 +382,73 @@ pub fn resize_panel(app: AppHandle, width: f64, height: f64) {
 }
 
 #[derive(Deserialize)]
-pub struct TrayLabels {
+#[serde(rename_all = "camelCase")]
+pub struct BackendLabels {
     pub show: String,
     pub refresh: String,
     pub settings: String,
     pub quit: String,
+    pub notif_stopped: String,
+    pub notif_no_response: String,
+    pub notif_server: String,
+    pub notif_server_error: String,
+    pub notif_gone: String,
+    pub error_title: String,
 }
 
-/// The UI owns the translations: it pushes the tray menu texts here.
+/// The UI owns the translations: it pushes the tray menu and notification texts here.
 #[tauri::command]
-pub fn set_tray_labels(state: State<'_, AppState>, labels: TrayLabels) {
+pub fn set_labels(state: State<'_, AppState>, labels: BackendLabels) {
     if let Some(items) = state.tray_items.lock().unwrap().as_ref() {
         let _ = items.show.set_text(labels.show);
         let _ = items.refresh.set_text(labels.refresh);
         let _ = items.settings.set_text(labels.settings);
         let _ = items.quit.set_text(labels.quit);
+    }
+    *state.labels.lock().unwrap() = Labels {
+        notif_stopped: labels.notif_stopped,
+        notif_no_response: labels.notif_no_response,
+        notif_server: labels.notif_server,
+        notif_server_error: labels.notif_server_error,
+        notif_gone: labels.notif_gone,
+        error_title: labels.error_title,
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(kind: EventKind) -> DownEvent {
+        DownEvent { key: "k".into(), kind, name: "Web".into(), server: "Srv".into(), detail: "connection refused".into() }
+    }
+
+    #[test]
+    fn notification_texts() {
+        let l = Labels::default();
+        assert_eq!(notif_text(&l, &ev(EventKind::Stopped)), ("Web stopped".into(), "Server: Srv".into()));
+        assert_eq!(
+            notif_text(&l, &ev(EventKind::NoResponse)),
+            ("Web is not responding".into(), "Server: Srv — connection refused".into())
+        );
+    }
+
+    #[test]
+    fn customization_sets_and_resets() {
+        let mut cfg = AppConfig::default();
+        apply_customization(&mut cfg, "s/1", " Home ", "house", Some("http://10.0.0.5:8123"), Some("10.0.0.5"), Some("http://10.0.0.5:9401/gpu")).unwrap();
+        assert_eq!(cfg.names["s/1"], "Home");
+        assert_eq!(cfg.icons["s/1"], "house");
+        assert_eq!(cfg.url_overrides["s/1"], "http://10.0.0.5:8123");
+        assert_eq!(cfg.ip_overrides["s/1"], "10.0.0.5");
+        assert_eq!(cfg.gpu_monitors["s/1"], "http://10.0.0.5:9401/gpu");
+        apply_customization(&mut cfg, "s/1", "", "", Some(""), Some(""), Some("")).unwrap();
+        assert!(cfg.names.is_empty() && cfg.icons.is_empty() && cfg.url_overrides.is_empty());
+        assert!(cfg.ip_overrides.is_empty() && cfg.gpu_monitors.is_empty());
+        assert!(apply_customization(&mut cfg, "s/1", "", "", Some("ftp://x"), None, None).is_err());
+        // a server / container customization leaves the guest-only maps alone
+        cfg.url_overrides.insert("x".into(), "http://a".into());
+        apply_customization(&mut cfg, "x", "N", "", None, None, None).unwrap();
+        assert_eq!(cfg.url_overrides["x"], "http://a");
     }
 }

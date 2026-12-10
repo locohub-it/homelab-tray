@@ -28,7 +28,9 @@ export interface AppConfig {
   notifications: boolean;
   gpuMonitors: Record<string, string>;
   pinned: boolean;
+  /** id of the terminal used for SSH (see list_terminals); empty = first installed */
   terminalApp: string;
+  pinnedOrigin?: { x: number; y: number } | null;
   menuBarIcon: "rack" | "stack" | "drive" | string;
   language: string;
   [extra: string]: unknown;
@@ -45,6 +47,7 @@ export interface ContainerRow {
 export interface GuestRow {
   id: string;
   vmid: number;
+  node: string;
   name: string;
   kind: "vm" | "lxc";
   running: boolean;
@@ -60,6 +63,8 @@ export interface Section {
   id: string;
   name: string;
   error: string | null;
+  /** exact network error text (tooltip of an unreachable server) */
+  errorDetail: string | null;
   node: string | null;
   rows: GuestRow[];
 }
@@ -68,4 +73,63 @@ export interface Snapshot {
   sections: Section[];
   lastUpdate: number | null;
   loading: boolean;
+  /** keys of items that went down and are not running again: "srv:<id>", "<serverId>/<vmid>", "c:<guest>|<container id>" */
+  flagged: string[];
+}
+
+export interface GuestStats {
+  running: boolean;
+  cpu: number;
+  cpus: number;
+  mem: number;
+  maxmem: number;
+  disk: number;
+  maxdisk: number;
+  uptime: number;
+  netin: number;
+  netout: number;
+}
+
+export interface NodeStats {
+  cpu: number;
+  cpus: number;
+  memUsed: number;
+  memTotal: number;
+  uptime: number;
+}
+
+export interface StorageStat {
+  name: string;
+  used: number;
+  total: number;
+  avail: number;
+}
+
+export interface GpuInfo {
+  name: string;
+  util: number | null;
+  memUsedMb: number | null;
+  memTotalMb: number | null;
+  tempC: number | null;
+  powerW: number | null;
+  powerLimitW: number | null;
+}
+
+export interface LiveData {
+  guest: GuestStats | null;
+  node: NodeStats | null;
+  storages: StorageStat[] | null;
+  gpuConfigured: boolean;
+  gpus: GpuInfo[] | null;
+}
+
+export interface TerminalInfo {
+  id: string;
+  name: string;
+}
+
+export interface CustomizeTarget {
+  key: string;
+  original: string;
+  kind: "guest" | "server" | "container";
 }

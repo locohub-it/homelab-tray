@@ -1,13 +1,36 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, ServerConfig, Snapshot } from "./types";
+import type { AppConfig, CustomizeTarget, LiveData, ServerConfig, Snapshot, TerminalInfo } from "./types";
+
+export interface MenuLabels {
+  open: string;
+  openProxmox: string;
+  copyIp: string;
+  ssh: string;
+  customize: string;
+}
+
+export interface BackendLabels {
+  show: string;
+  refresh: string;
+  settings: string;
+  quit: string;
+  notifStopped: string;
+  notifNoResponse: string;
+  notifServer: string;
+  notifServerError: string;
+  notifGone: string;
+  errorTitle: string;
+}
 
 export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
   saveConfig: (config: AppConfig) => invoke<AppConfig>("save_config", { config }),
+  pickConfigFile: () => invoke<string | null>("pick_config_file"),
   importConfig: (path: string) => invoke<AppConfig>("import_config_from_file", { path }),
-  proxmoxbarConfigPath: () => invoke<string | null>("proxmoxbar_config_path"),
+  exportConfig: () => invoke<string | null>("export_config"),
   setPinned: (pinned: boolean) => invoke<void>("set_pinned", { pinned }),
   getSnapshot: () => invoke<Snapshot>("get_snapshot"),
+  getLive: (ids: string[]) => invoke<Record<string, LiveData>>("get_live", { ids }),
   refreshNow: () => invoke<void>("refresh_now"),
   fetchFingerprint: (host: string) => invoke<string>("fetch_fingerprint", { host }),
   testConnection: (server: ServerConfig) => invoke<number>("test_connection", { server }),
@@ -17,6 +40,18 @@ export const api = {
   hidePanel: () => invoke<void>("hide_panel"),
   quit: () => invoke<void>("quit_app"),
   resizePanel: (width: number, height: number) => invoke<void>("resize_panel", { width, height }),
-  setTrayLabels: (labels: { show: string; refresh: string; settings: string; quit: string }) =>
-    invoke<void>("set_tray_labels", { labels }),
+  setLabels: (labels: BackendLabels) => invoke<void>("set_labels", { labels }),
+  showContextMenu: (kind: "guest" | "server" | "container", id: string, parent: string | null, labels: MenuLabels) =>
+    invoke<void>("show_context_menu", { kind, id, parent, labels }),
+  listTerminals: () => invoke<TerminalInfo[]>("list_terminals"),
+  setupSshKey: (host: string, user: string | null | undefined) => invoke<void>("setup_ssh_key", { host, user }),
+  getCustomizeTarget: () => invoke<CustomizeTarget | null>("get_customize_target"),
+  saveCustomization: (
+    key: string,
+    name: string,
+    icon: string,
+    url: string | null,
+    ip: string | null,
+    gpu: string | null,
+  ) => invoke<void>("save_customization", { key, name, icon, url, ip, gpu }),
 };

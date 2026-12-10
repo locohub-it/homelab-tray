@@ -1,5 +1,5 @@
 //! Builds the data shown in the panel: one section per server, rows per guest, Docker containers.
-//! Stage B hooks (marked STAGE B) will add: down-detection + notifications, live stats, GPU readers.
+//! Down detection lives in `detect.rs`, live stats in `stats.rs`.
 
 use crate::config::AppConfig;
 use crate::docker::{self, DockerContainer};
@@ -24,6 +24,8 @@ pub struct GuestRow {
     /// "<serverId>/<vmid>" (same key as names / icons / urlOverrides)
     pub id: String,
     pub vmid: i64,
+    /// Proxmox node the guest runs on (needed for the live stats).
+    pub node: String,
     pub name: String,
     pub kind: GuestKind,
     pub running: bool,
@@ -43,6 +45,8 @@ pub struct Section {
     pub name: String,
     /// error code (see `PveError::code`)
     pub error: Option<String>,
+    /// exact text of the network error, shown as a tooltip
+    pub error_detail: Option<String>,
     pub node: Option<String>,
     pub rows: Vec<GuestRow>,
 }
@@ -54,6 +58,8 @@ pub struct Snapshot {
     /// Unix milliseconds of the last finished refresh.
     pub last_update: Option<u64>,
     pub loading: bool,
+    /// Keys of items that went down and are not running again yet (see `detect.rs`).
+    pub flagged: Vec<String>,
 }
 
 /// key -> (ip the probe ran for, detected URL)
@@ -62,17 +68,16 @@ pub type ProbeCache = HashMap<String, (String, Option<String>)>;
 pub async fn build_sections(cfg: &AppConfig, arp: &HashMap<String, String>, cache: &mut ProbeCache) -> Vec<Section> {
     // Servers and Docker readers in parallel.
     let servers = futures::future::join_all(cfg.servers.iter().map(|s| async move {
-        let res = match ProxmoxClient::new(s, s.token_secret.clone(), true) {
-            Ok(c) => c.fetch_guests(arp).await,
-            Err(e) => Err(e),
-        };
-        res.map_err(|e| e.code())
+        match ProxmoxClient::new(s, s.token_secret.clone(), true) {
+            Ok(c) => c.fetch_guests(arp).await.map_err(|e| (e.code(), c.last_detail())),
+            Err(e) => Err((e.code(), None)),
+        }
     }));
     let dockers = futures::future::join_all(cfg.docker_hosts.iter().map(|d| async move { docker::fetch(&d.url).await.ok() }));
     let (server_results, docker_results) = futures::join!(servers, dockers);
 
     // IP overrides.
-    let mut guests_by_server: Vec<Result<Vec<Guest>, String>> = Vec::new();
+    let mut guests_by_server: Vec<Result<Vec<Guest>, (String, Option<String>)>> = Vec::new();
     for (s, res) in cfg.servers.iter().zip(server_results) {
         guests_by_server.push(res.map(|mut gs| {
             for g in &mut gs {
@@ -113,9 +118,9 @@ pub async fn build_sections(cfg: &AppConfig, arp: &HashMap<String, String>, cach
     // Assemble.
     let mut out = Vec::new();
     for (s, res) in cfg.servers.iter().zip(guests_by_server) {
-        let (error, guests) = match res {
-            Ok(g) => (None, g),
-            Err(e) => (Some(e), Vec::new()),
+        let (error, error_detail, guests) = match res {
+            Ok(g) => (None, None, g),
+            Err((e, d)) => (Some(e), d, Vec::new()),
         };
         let node = guests.first().map(|g| g.node.clone());
         let mut rows = Vec::new();
@@ -141,6 +146,7 @@ pub async fn build_sections(cfg: &AppConfig, arp: &HashMap<String, String>, cach
             let mut row = GuestRow {
                 id: key.clone(),
                 vmid: g.vmid,
+                node: g.node.clone(),
                 name: g.name.clone(),
                 kind: g.kind,
                 running: g.running,
@@ -171,8 +177,7 @@ pub async fn build_sections(cfg: &AppConfig, arp: &HashMap<String, String>, cach
             }
             rows.push(row);
         }
-        out.push(Section { id: s.id.clone(), name: s.name.clone(), error, node, rows });
+        out.push(Section { id: s.id.clone(), name: s.name.clone(), error, error_detail, node, rows });
     }
-    // STAGE B: detect "went down" transitions here and post notifications.
     out
 }

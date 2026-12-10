@@ -1,7 +1,10 @@
 //! Shared application state.
 
+use crate::ctxmenu::{CtxAction, CustomizeTarget};
+use crate::detect::Detector;
 use crate::refresh::{ProbeCache, Snapshot};
-use std::sync::atomic::AtomicBool;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::menu::MenuItem;
@@ -16,6 +19,35 @@ pub struct TrayItems {
     pub quit: MenuItem<Wry>,
 }
 
+/// Texts the backend needs but only the UI can translate (pushed by the panel window).
+#[derive(Debug, Clone)]
+pub struct Labels {
+    /// "{name} stopped"
+    pub notif_stopped: String,
+    /// "{name} is not responding"
+    pub notif_no_response: String,
+    /// "Server: {server}"
+    pub notif_server: String,
+    /// "Server: {server} — {error}"
+    pub notif_server_error: String,
+    pub notif_gone: String,
+    /// title of error notifications ("SSH")
+    pub error_title: String,
+}
+
+impl Default for Labels {
+    fn default() -> Self {
+        Self {
+            notif_stopped: "{name} stopped".into(),
+            notif_no_response: "{name} is not responding".into(),
+            notif_server: "Server: {server}".into(),
+            notif_server_error: "Server: {server} — {error}".into(),
+            notif_gone: "No longer in the list".into(),
+            error_title: "HomeLab Tray".into(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AppState {
     pub snapshot: Mutex<Snapshot>,
@@ -23,6 +55,7 @@ pub struct AppState {
     /// Wakes the background refresh loop.
     pub wake: Notify,
     pub pinned: AtomicBool,
+    pub panel_visible: AtomicBool,
     pub last_refresh: Mutex<Option<Instant>>,
     /// When the panel was last hidden because it lost focus (to ignore the tray click that caused it).
     pub last_blur_hide: Mutex<Option<Instant>>,
@@ -30,4 +63,17 @@ pub struct AppState {
     pub tray_rect: Mutex<Option<(f64, f64, f64, f64)>>,
     pub tray_items: Mutex<Option<TrayItems>>,
     pub tray: Mutex<Option<TrayIcon>>,
+    /// (glyph name, alert, light taskbar) of the icon currently shown.
+    pub tray_shown: Mutex<Option<(String, bool, bool)>>,
+    pub detector: Mutex<Detector>,
+    pub labels: Mutex<Labels>,
+    /// Menu item id -> action of the context menu currently shown.
+    pub ctx_actions: Mutex<HashMap<String, CtxAction>>,
+    /// While a native context menu is open the panel must not hide when it loses focus.
+    pub ctx_until: Mutex<Option<Instant>>,
+    pub customize_target: Mutex<Option<CustomizeTarget>>,
+    /// Moves caused by the app itself (not by the user dragging) are not saved as the pinned position.
+    pub programmatic_move: Mutex<Option<Instant>>,
+    /// Generation counter for the debounced "save pinned position".
+    pub origin_gen: AtomicU64,
 }

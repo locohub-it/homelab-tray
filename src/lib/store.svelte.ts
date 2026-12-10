@@ -5,7 +5,7 @@ import type { AppConfig, Snapshot } from "./types";
 
 export const app = $state<{ config: AppConfig | null; snapshot: Snapshot }>({
   config: null,
-  snapshot: { sections: [], lastUpdate: null, loading: false },
+  snapshot: { sections: [], lastUpdate: null, loading: false, flagged: [] },
 });
 
 export async function reloadConfig() {

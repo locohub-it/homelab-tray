@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,6 +102,21 @@ pub struct ProxmoxClient {
     secret: Option<String>,
     client: PinnedClient,
     base: String,
+    /// Text of the last network error (shown as a tooltip on an unreachable server).
+    last_error: Mutex<Option<String>>,
+}
+
+/// "error sending request: client error (Connect): tcp connect error: Connection refused (os error 111)"
+fn error_chain(e: &reqwest::Error) -> String {
+    use std::error::Error;
+    let mut s = e.to_string();
+    let mut src = e.source();
+    while let Some(x) = src {
+        s.push_str(": ");
+        s.push_str(&x.to_string());
+        src = x.source();
+    }
+    s
 }
 
 impl ProxmoxClient {
@@ -120,7 +136,13 @@ impl ProxmoxClient {
             server: server.clone(),
             secret,
             client,
+            last_error: Mutex::new(None),
         })
+    }
+
+    /// Exact text of the last network error, if any.
+    pub fn last_detail(&self) -> Option<String> {
+        self.last_error.lock().unwrap().clone()
     }
 
     pub fn seen_fingerprint(&self) -> Option<String> {
@@ -143,7 +165,10 @@ impl ProxmoxClient {
                 let code = r.status().as_u16();
                 Ok((code, r.text().await.unwrap_or_default()))
             }
-            Err(_) => Err(if self.client.mismatch() { PveError::CertChanged } else { PveError::Unreachable }),
+            Err(e) => {
+                *self.last_error.lock().unwrap() = Some(error_chain(&e));
+                Err(if self.client.mismatch() { PveError::CertChanged } else { PveError::Unreachable })
+            }
         }
     }
 

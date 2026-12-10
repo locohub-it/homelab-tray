@@ -143,3 +143,41 @@ button { font: inherit; color: inherit; }
   background: var(--card); border: 2px solid transparent; border-radius: 10px; cursor: pointer; color: var(--fg);
 }
 .choice.on { border-color: var(--accent); }
+
+/* ---- panel: clickable rows, header drag, live stats ---- */
+.panel header.draggable { cursor: grab; }
+.sec-head { cursor: pointer; border-radius: 7px; }
+.sec-head:hover { background: var(--hover); }
+.row { cursor: pointer; outline: none; user-select: none; }
+.row:hover, .row:focus-visible { background: var(--hover); }
+.row.disabled { cursor: default; opacity: 0.85; }
+.row:focus-visible, .sec-head:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.row .go { padding: 0.15em; }
+.row .go:hover { background: var(--border); }
+
+.stats { display: flex; flex-direction: column; gap: 0.3em; padding: 0.15em 0.7em 0.45em 2.6em; }
+.stats.server { padding-left: 0.7em; }
+.stats .note { margin: 0; font-size: 0.82em; }
+.stat { display: flex; align-items: center; gap: 0.5em; font-size: 0.82em; }
+.stat .lbl { width: 4.4em; flex: none; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat .bar { flex: 1; min-width: 2em; height: 0.42em; border-radius: 99px; background: var(--hover); overflow: hidden; }
+.stat .fill { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.4s; }
+.stat .fill.warm { background: #ff9f0a; }
+.stat .fill.hot { background: var(--red); }
+.stat .val { flex: none; width: 9em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat-sub { font-size: 0.76em; color: var(--muted); margin: -0.2em 0 0 4.9em; }
+.gpu { display: flex; flex-direction: column; gap: 0.3em; }
+.gpu-name { font-size: 0.82em; font-weight: 600; margin-top: 0.2em; }
+
+/* ---- customize window ---- */
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.8em, 1fr)); gap: 0.4em; width: 100%; }
+.icon-cell {
+  display: flex; align-items: center; justify-content: center; height: 2.6em;
+  background: var(--card); border: 2px solid transparent; border-radius: 8px; cursor: pointer; color: var(--fg); font-size: 11px;
+}
+.icon-cell:hover { background: var(--hover); }
+.icon-cell.on { border-color: var(--accent); }
+.field.col input:not([type="checkbox"]) {
+  width: 100%; padding: 0.4em 0.55em; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--card); color: var(--fg); font: inherit;
+}

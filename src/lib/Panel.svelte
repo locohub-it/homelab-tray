@@ -12,20 +12,59 @@
   import { iconFor, registry, TYPE_ICON } from "./icons";
   import Icon from "./Icon.svelte";
   import Dot from "./Dot.svelte";
-  import type { ContainerRow, GuestRow, Section } from "./types";
+  import Stats from "./Stats.svelte";
+  import type { ContainerRow, GuestRow, LiveData, Section } from "./types";
 
   const scale = $derived(Math.min(Math.max(app.config?.textScale ?? 1.2, 0.8), 1.8));
   const pinned = $derived(app.config?.pinned ?? false);
   const snap = $derived(app.snapshot);
+  const flagged = $derived(new Set(snap.flagged ?? []));
   const maxH = Math.floor(window.screen.availHeight * 0.8);
 
   let panelEl: HTMLDivElement;
 
+  // ---- expanded rows + live stats (polled every 3 s only while something is open and the panel is visible)
+  let expanded = $state<Record<string, boolean>>({});
+  let live = $state<Record<string, LiveData>>({});
+  let visible = $state(false);
+
+  function toggle(id: string) {
+    expanded[id] = !expanded[id];
+    if (!expanded[id]) delete live[id];
+  }
+
+  $effect(() => {
+    const ids = Object.keys(expanded).filter((k) => expanded[k]);
+    if (!visible || ids.length === 0) return;
+    let stopped = false;
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await api.getLive(ids);
+        if (!stopped) for (const [k, v] of Object.entries(r)) live[k] = v;
+      } catch {
+        /* next tick retries */
+      } finally {
+        busy = false;
+      }
+    };
+    tick();
+    const h = setInterval(tick, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(h);
+    };
+  });
+
+  // ---- names, icons
   function displayName(key: string, original: string): string {
     const n = (app.config?.names[key] ?? "").trim();
     return n || original;
   }
-  const iconOf = (key: string, original: string) => iconFor(original, app.config?.icons[key]);
+  const iconOf = (key: string, original: string, kind: "vm" | "lxc" | "docker") =>
+    iconFor(original, app.config?.icons[key], kind);
   const secIcon = (id: string) => {
     const c = app.config?.icons[id];
     return c && registry[c] ? c : TYPE_ICON.server;
@@ -43,7 +82,7 @@
       displayName(r.id, r.name),
       `VMID ${r.vmid} · ${r.kind === "vm" ? "VM" : "LXC"}`,
       `IP ${r.ip ?? "—"}`,
-      r.urlIsProxmox ? t("panel.openProxmox") : t("panel.open", { url: r.url }),
+      t("panel.clickDetails"),
     ].join("\n");
   }
 
@@ -57,14 +96,43 @@
     }
   }
 
-  // Tray menu texts are translated here (the backend does not know the locales).
+  // ---- right click: native menu built by the backend, texts translated here
+  function ctx(e: MouseEvent, kind: "guest" | "server" | "container", id: string, parent: string | null = null) {
+    e.preventDefault();
+    e.stopPropagation();
+    api
+      .showContextMenu(kind, id, parent, {
+        open: t("ctx.open", { url: "{url}" }),
+        openProxmox: t("ctx.openProxmox"),
+        copyIp: t("ctx.copyIp"),
+        ssh: t("ctx.ssh"),
+        customize: t("ctx.customize"),
+      })
+      .catch(() => {});
+  }
+
+  /** Enter / Space on a focused row act like a click. */
+  function keyAct(e: KeyboardEvent, fn: () => void) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fn();
+    }
+  }
+
+  // Tray menu and notification texts are translated here (the backend does not know the locales).
   $effect(() => {
     if (!app.config) return;
-    api.setTrayLabels({
+    api.setLabels({
       show: t("tray.show"),
       refresh: t("tray.refresh"),
       settings: t("tray.settings"),
       quit: t("tray.quit"),
+      notifStopped: t("notif.stopped", { name: "{name}" }),
+      notifNoResponse: t("notif.noResponse", { name: "{name}" }),
+      notifServer: t("notif.server", { server: "{server}" }),
+      notifServerError: t("notif.serverError", { server: "{server}", error: "{error}" }),
+      notifGone: t("notif.gone"),
+      errorTitle: t("app.name"),
     });
   });
 
@@ -85,19 +153,23 @@
     const ro = new ResizeObserver(report);
     ro.observe(panelEl);
     report();
-    const un = listen("panel-shown", () => report());
+    const un1 = listen("panel-shown", () => report());
+    const un2 = listen<boolean>("panel-visible", (e) => (visible = e.payload));
     return () => {
       ro.disconnect();
-      un.then((f) => f());
+      un1.then((f) => f());
+      un2.then((f) => f());
     };
   });
 </script>
 
 <div class="panel" bind:this={panelEl} style:--s={scale} style:max-height="{maxH}px">
-  <header>
-    <div class="title">
-      <strong>{t("app.name")}</strong>
-      <span class="sub">{snap.loading && !snap.lastUpdate ? t("panel.loading") : timeText(snap.lastUpdate)}</span>
+  <header data-tauri-drag-region={pinned ? "" : undefined} class:draggable={pinned}>
+    <div class="title" data-tauri-drag-region={pinned ? "" : undefined}>
+      <strong data-tauri-drag-region={pinned ? "" : undefined}>{t("app.name")}</strong>
+      <span class="sub" data-tauri-drag-region={pinned ? "" : undefined}>
+        {snap.loading && !snap.lastUpdate ? t("panel.loading") : timeText(snap.lastUpdate)}
+      </span>
     </div>
     <div class="tools">
       <button class="icon-btn" title={pinned ? t("panel.unpin") : t("panel.pin")} onclick={() => api.setPinned(!pinned)}>
@@ -129,40 +201,76 @@
 </div>
 
 {#snippet section(sec: Section)}
+  {@const sid = `srv:${sec.id}`}
   <section class="card">
-    <div class="sec-head">
+    <div
+      class="sec-head"
+      role="button"
+      tabindex="0"
+      title={sec.error ? (sec.errorDetail ?? errText(sec.error)) : t("panel.clickDetails")}
+      onclick={() => toggle(sid)}
+      onkeydown={(e) => keyAct(e, () => toggle(sid))}
+      oncontextmenu={(e) => ctx(e, "server", sec.id)}
+    >
       <Icon name={secIcon(sec.id)} size={13} class="muted" />
       <span class="sec-name">{displayName(sec.id, sec.name).toUpperCase()}</span>
-      <Dot color={sec.error ? "red" : "green"} />
+      <Dot color={sec.error || flagged.has(sid) ? "red" : "green"} />
     </div>
+    {#if expanded[sid]}
+      <Stats kind="server" section={sec} data={live[sid]} />
+    {/if}
     {#if sec.error}
-      <p class="err">{errText(sec.error)}</p>
+      <p class="err" title={sec.errorDetail ?? ""}>{errText(sec.error)}</p>
     {/if}
     {#each sec.rows as r (r.id)}
-      <button class="row" title={rowTitle(r)} onclick={() => open(r.url)}>
+      <div
+        class="row"
+        role="button"
+        tabindex="0"
+        title={rowTitle(r)}
+        onclick={() => toggle(r.id)}
+        onkeydown={(e) => keyAct(e, () => toggle(r.id))}
+        oncontextmenu={(e) => ctx(e, "guest", r.id)}
+      >
         <Icon name={r.kind === "vm" ? TYPE_ICON.vm : TYPE_ICON.lxc} size={11} class="muted" />
-        <Icon name={iconOf(r.id, r.name)} size={17} />
+        <Icon name={iconOf(r.id, r.name, r.kind)} size={17} />
         <span class="name">{displayName(r.id, r.name)}</span>
         <span class="spacer"></span>
         {#if r.ip}<span class="ip">{r.ip}</span>{/if}
-        <span class="go"><ExternalLink size={13} /></span>
-        <Dot color={r.running ? "green" : "gray"} />
-      </button>
-      {#each r.containers ?? [] as c (c.id)}
-        {@const key = `docker:${c.id}`}
         <button
+          class="go icon-btn"
+          title={r.urlIsProxmox ? t("panel.openProxmox") : t("panel.open", { url: r.url })}
+          onclick={(e) => {
+            e.stopPropagation();
+            open(r.url);
+          }}
+        >
+          <ExternalLink size={13} />
+        </button>
+        <Dot color={r.running ? "green" : flagged.has(r.id) ? "red" : "gray"} />
+      </div>
+      {#if expanded[r.id]}
+        <Stats kind="guest" row={r} data={live[r.id]} />
+      {/if}
+      {#each r.containers ?? [] as c (c.id)}
+        {@const key = `docker:${c.dockerHost}/${c.name}`}
+        <div
           class="row sub-row"
+          class:disabled={!c.url}
+          role="button"
+          tabindex="0"
           title={`${c.name}\nDocker\n${containerDetail(c) || t("panel.noPort")}`}
-          disabled={!c.url}
           onclick={() => open(c.url)}
+          onkeydown={(e) => keyAct(e, () => open(c.url))}
+          oncontextmenu={(e) => ctx(e, "container", c.id, r.id)}
         >
           <Icon name={TYPE_ICON.docker} size={11} class="muted" />
-          <Icon name={iconOf(key, c.name)} size={15} />
+          <Icon name={iconOf(key, c.name, "docker")} size={15} />
           <span class="name small">{displayName(key, c.name)}</span>
           <span class="spacer"></span>
           {#if containerDetail(c)}<span class="ip">{containerDetail(c)}</span>{/if}
-          <Dot color={c.running ? "green" : "gray"} size={0.5} />
-        </button>
+          <Dot color={c.running ? "green" : flagged.has(`c:${r.id}|${c.id}`) ? "red" : "gray"} size={0.5} />
+        </div>
       {/each}
       {#if r.dockerError}
         <p class="err sub-err">{errText(r.dockerError)}</p>

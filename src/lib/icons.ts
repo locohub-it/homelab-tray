@@ -1,5 +1,7 @@
 // Lucide icons available to guests / servers / containers (config `icons` stores the kebab-case name).
-// To offer more icons: import them here and add them to `registry`.
+// To offer more icons: import them here, add them to `registry` (and to `pickerIcons` to show them in the
+// Customize window). Every name the SF Symbol -> Lucide map can produce (src-tauri/src/iconmap.rs) must be here:
+// a Rust test checks it.
 import type { Component } from "svelte";
 import IFilm from "@lucide/svelte/icons/film";
 import IHouse from "@lucide/svelte/icons/house";
@@ -37,7 +39,6 @@ import IServer from "@lucide/svelte/icons/server";
 import IMonitor from "@lucide/svelte/icons/monitor";
 import IPackage from "@lucide/svelte/icons/package";
 import IBox from "@lucide/svelte/icons/box";
-import ISquareDashed from "@lucide/svelte/icons/square-dashed";
 import IContainer from "@lucide/svelte/icons/container";
 import IShield from "@lucide/svelte/icons/shield";
 import IGitBranch from "@lucide/svelte/icons/git-branch";
@@ -45,55 +46,176 @@ import IRadio from "@lucide/svelte/icons/radio";
 import ITv from "@lucide/svelte/icons/tv";
 import IBot from "@lucide/svelte/icons/bot";
 import IShoppingCart from "@lucide/svelte/icons/shopping-cart";
+import ICopy from "@lucide/svelte/icons/copy";
+import IList from "@lucide/svelte/icons/list";
+import IBriefcaseMedical from "@lucide/svelte/icons/briefcase-medical";
+import ISend from "@lucide/svelte/icons/send";
+import IFlaskConical from "@lucide/svelte/icons/flask-conical";
+import IInbox from "@lucide/svelte/icons/inbox";
+import IKey from "@lucide/svelte/icons/key";
+import IBook from "@lucide/svelte/icons/book";
+import ILeaf from "@lucide/svelte/icons/leaf";
+import ICamera from "@lucide/svelte/icons/camera";
+import IRadioTower from "@lucide/svelte/icons/radio-tower";
+import IMessagesSquare from "@lucide/svelte/icons/messages-square";
+import IUser from "@lucide/svelte/icons/user";
+import IBriefcase from "@lucide/svelte/icons/briefcase";
+import IFileText from "@lucide/svelte/icons/file-text";
+import IBell from "@lucide/svelte/icons/bell";
+import IRocket from "@lucide/svelte/icons/rocket";
+import IRouter from "@lucide/svelte/icons/router";
+import ISmartphone from "@lucide/svelte/icons/smartphone";
+import IVideo from "@lucide/svelte/icons/video";
+import ISquareDashed from "@lucide/svelte/icons/square-dashed";
+import IExternalLink from "@lucide/svelte/icons/external-link";
+import ITriangleAlert from "@lucide/svelte/icons/triangle-alert";
+import IRefreshCw from "@lucide/svelte/icons/refresh-cw";
+import IPower from "@lucide/svelte/icons/power";
+import IPin from "@lucide/svelte/icons/pin";
+
+const c = (x: unknown) => x as Component<any>;
 
 export const registry: Record<string, Component<any>> = {
-  "film": IFilm as unknown as Component<any>,
-  "house": IHouse as unknown as Component<any>,
-  "hard-drive": IHardDrive as unknown as Component<any>,
-  "circle-arrow-down": ICircleArrowDown as unknown as Component<any>,
-  "layers": ILayers as unknown as Component<any>,
-  "cpu": ICpu as unknown as Component<any>,
-  "file-search": IFileSearch as unknown as Component<any>,
-  "plane": IPlane as unknown as Component<any>,
-  "test-tubes": ITestTubes as unknown as Component<any>,
-  "database": IDatabase as unknown as Component<any>,
-  "tag": ITag as unknown as Component<any>,
-  "heart": IHeart as unknown as Component<any>,
-  "layout-dashboard": ILayoutDashboard as unknown as Component<any>,
-  "globe": IGlobe as unknown as Component<any>,
-  "workflow": IWorkflow as unknown as Component<any>,
-  "wrench": IWrench as unknown as Component<any>,
-  "star": IStar as unknown as Component<any>,
-  "zap": IZap as unknown as Component<any>,
-  "music": IMusic as unknown as Component<any>,
-  "image": IImage as unknown as Component<any>,
-  "gamepad-2": IGamepad2 as unknown as Component<any>,
-  "printer": IPrinter as unknown as Component<any>,
-  "wifi": IWifi as unknown as Component<any>,
-  "lock": ILock as unknown as Component<any>,
-  "terminal": ITerminal as unknown as Component<any>,
-  "chart-bar": IChartBar as unknown as Component<any>,
-  "calendar": ICalendar as unknown as Component<any>,
-  "mail": IMail as unknown as Component<any>,
-  "cloud": ICloud as unknown as Component<any>,
-  "network": INetwork as unknown as Component<any>,
-  "settings": ISettings as unknown as Component<any>,
-  "folder": IFolder as unknown as Component<any>,
-  "server": IServer as unknown as Component<any>,
-  "monitor": IMonitor as unknown as Component<any>,
-  "package": IPackage as unknown as Component<any>,
-  "box": IBox as unknown as Component<any>,
-  "square-dashed": ISquareDashed as unknown as Component<any>,
-  "container": IContainer as unknown as Component<any>,
-  "shield": IShield as unknown as Component<any>,
-  "git-branch": IGitBranch as unknown as Component<any>,
-  "radio": IRadio as unknown as Component<any>,
-  "tv": ITv as unknown as Component<any>,
-  "bot": IBot as unknown as Component<any>,
-  "shopping-cart": IShoppingCart as unknown as Component<any>,
+  "film": c(IFilm),
+  "house": c(IHouse),
+  "hard-drive": c(IHardDrive),
+  "circle-arrow-down": c(ICircleArrowDown),
+  "layers": c(ILayers),
+  "cpu": c(ICpu),
+  "file-search": c(IFileSearch),
+  "plane": c(IPlane),
+  "test-tubes": c(ITestTubes),
+  "database": c(IDatabase),
+  "tag": c(ITag),
+  "heart": c(IHeart),
+  "layout-dashboard": c(ILayoutDashboard),
+  "globe": c(IGlobe),
+  "workflow": c(IWorkflow),
+  "wrench": c(IWrench),
+  "star": c(IStar),
+  "zap": c(IZap),
+  "music": c(IMusic),
+  "image": c(IImage),
+  "gamepad-2": c(IGamepad2),
+  "printer": c(IPrinter),
+  "wifi": c(IWifi),
+  "lock": c(ILock),
+  "terminal": c(ITerminal),
+  "chart-bar": c(IChartBar),
+  "calendar": c(ICalendar),
+  "mail": c(IMail),
+  "cloud": c(ICloud),
+  "network": c(INetwork),
+  "settings": c(ISettings),
+  "folder": c(IFolder),
+  "server": c(IServer),
+  "monitor": c(IMonitor),
+  "package": c(IPackage),
+  "box": c(IBox),
+  "container": c(IContainer),
+  "shield": c(IShield),
+  "git-branch": c(IGitBranch),
+  "radio": c(IRadio),
+  "tv": c(ITv),
+  "bot": c(IBot),
+  "shopping-cart": c(IShoppingCart),
+  "copy": c(ICopy),
+  "list": c(IList),
+  "briefcase-medical": c(IBriefcaseMedical),
+  "send": c(ISend),
+  "flask-conical": c(IFlaskConical),
+  "inbox": c(IInbox),
+  "key": c(IKey),
+  "book": c(IBook),
+  "leaf": c(ILeaf),
+  "camera": c(ICamera),
+  "radio-tower": c(IRadioTower),
+  "messages-square": c(IMessagesSquare),
+  "user": c(IUser),
+  "briefcase": c(IBriefcase),
+  "file-text": c(IFileText),
+  "bell": c(IBell),
+  "rocket": c(IRocket),
+  "router": c(IRouter),
+  "smartphone": c(ISmartphone),
+  "video": c(IVideo),
+  "square-dashed": c(ISquareDashed),
+  "external-link": c(IExternalLink),
+  "triangle-alert": c(ITriangleAlert),
+  "refresh-cw": c(IRefreshCw),
+  "power": c(IPower),
+  "pin": c(IPin),
 };
 
-export const TYPE_ICON = { server: "server", vm: "monitor", lxc: "package", docker: "container" } as const;
+/// Shown in the Customize window (after "Automatic").
+export const pickerIcons: string[] = [
+  "film",
+  "house",
+  "hard-drive",
+  "circle-arrow-down",
+  "layers",
+  "cpu",
+  "file-search",
+  "plane",
+  "test-tubes",
+  "database",
+  "tag",
+  "heart",
+  "layout-dashboard",
+  "globe",
+  "workflow",
+  "wrench",
+  "star",
+  "zap",
+  "music",
+  "image",
+  "gamepad-2",
+  "printer",
+  "wifi",
+  "lock",
+  "terminal",
+  "chart-bar",
+  "calendar",
+  "mail",
+  "cloud",
+  "network",
+  "settings",
+  "folder",
+  "server",
+  "monitor",
+  "package",
+  "box",
+  "container",
+  "shield",
+  "git-branch",
+  "radio",
+  "tv",
+  "bot",
+  "shopping-cart",
+  "copy",
+  "list",
+  "briefcase-medical",
+  "send",
+  "flask-conical",
+  "inbox",
+  "key",
+  "book",
+  "leaf",
+  "camera",
+  "radio-tower",
+  "messages-square",
+  "user",
+  "briefcase",
+  "file-text",
+  "bell",
+  "rocket",
+  "router",
+  "smartphone",
+  "video",
+];
+
+export type RowKind = "server" | "vm" | "lxc" | "docker";
+export const TYPE_ICON: Record<RowKind, string> = { server: "server", vm: "monitor", lxc: "package", docker: "container" };
 
 /// Automatic icon rules: the first that matches wins (lower-case substring of the guest name).
 const rules: [string[], string][] = [
@@ -114,14 +236,15 @@ const rules: [string[], string][] = [
   [["mail", "smtp"], "mail"],
 ];
 
-export function autoIcon(original: string): string {
+/// Icon for a name from the rules, or null.
+export function autoIcon(original: string): string | null {
   const l = original.toLowerCase();
   for (const [keys, icon] of rules) if (keys.some((k) => l.includes(k))) return icon;
-  return "square-dashed";
+  return null;
 }
 
-/// Custom icon (valid name) > automatic rule > default.
-export function iconFor(original: string, custom?: string): string {
+/// Custom icon (known name) > automatic rule by name > icon of the row type (never a placeholder).
+export function iconFor(original: string, custom: string | undefined, kind: RowKind): string {
   if (custom && registry[custom]) return custom;
-  return autoIcon(original);
+  return autoIcon(original) ?? TYPE_ICON[kind];
 }

@@ -1,12 +1,18 @@
 mod arp;
 mod commands;
 mod config;
+mod ctxmenu;
+mod detect;
 mod docker;
+mod iconmap;
 mod panel;
 mod probe;
 mod proxmox;
 mod refresh;
+mod ssh;
 mod state;
+mod stats;
+mod terminal;
 mod tls;
 
 use std::sync::atomic::Ordering;
@@ -15,17 +21,29 @@ use tauri_plugin_autostart::MacosLauncher;
 
 pub fn run() {
     let app = tauri::Builder::default()
+        // Must be the first plugin: a second launch just shows the panel of the running instance.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| panel::show_panel(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_positioner::init())
         .manage(state::AppState::default())
+        .on_menu_event(|app, event| ctxmenu::handle_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::save_config,
+            commands::pick_config_file,
             commands::import_config_from_file,
-            commands::proxmoxbar_config_path,
+            commands::export_config,
             commands::set_pinned,
+            commands::get_customize_target,
+            commands::save_customization,
+            commands::get_live,
+            commands::list_terminals,
+            commands::setup_ssh_key,
+            commands::show_context_menu,
             commands::get_snapshot,
             commands::refresh_now,
             commands::fetch_fingerprint,
@@ -36,7 +54,7 @@ pub fn run() {
             commands::hide_panel,
             commands::quit_app,
             commands::resize_panel,
-            commands::set_tray_labels,
+            commands::set_labels,
         ])
         .setup(|app| {
             // No dock icon on macOS: tray-only app.

@@ -51,6 +51,15 @@
     delete pendingFp[s.id];
   }
 
+  async function sshKey(s: ServerConfig) {
+    try {
+      await api.setupSshKey(s.host, s.sshUser);
+      messages[s.id] = { text: t("servers.sshKeyStarted"), bad: false };
+    } catch (e) {
+      messages[s.id] = { text: t("servers.sshKeyFailed", { error: String(e) }), bad: true };
+    }
+  }
+
   async function test(s: ServerConfig) {
     busy[s.id] = true;
     messages[s.id] = { text: t("servers.testing"), bad: false };
@@ -129,6 +138,9 @@
       <div class="actions indent">
         <button class="btn" disabled={busy[s.id] || !s.host.trim()} onclick={() => fetchFp(s)}>{t("servers.fetchFingerprint")}</button>
         <button class="btn" disabled={busy[s.id] || !s.host.trim()} onclick={() => test(s)}>{t("servers.test")}</button>
+        <button class="btn" disabled={!s.host.trim()} title={t("servers.sshKeyHint")} onclick={() => sshKey(s)}>
+          {t("servers.sshKey")}
+        </button>
         <span class="spacer"></span>
         {#if confirmRemove[s.id]}
           <span class="note">{t("servers.removeConfirm", { name: s.name || t("servers.new") })}</span>

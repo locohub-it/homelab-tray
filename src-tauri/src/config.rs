@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::iconmap;
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -44,6 +46,13 @@ pub struct DockerHostConfig {
     /// "<serverId>/<vmid>" of the guest the containers are shown under.
     #[serde(default)]
     pub attach_to: String,
+}
+
+/// Last position of the pinned panel (physical pixels, top-left corner of the window).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PinPoint {
+    pub x: f64,
+    pub y: f64,
 }
 
 fn d_refresh() -> u32 {
@@ -84,12 +93,15 @@ pub struct AppConfig {
     pub text_scale: f64,
     #[serde(default = "d_true")]
     pub notifications: bool,
-    /// Stage B: "<serverId>/<vmid>" -> GPU reader URL.
+    /// "<serverId>/<vmid>" -> GPU reader URL.
     #[serde(default)]
     pub gpu_monitors: HashMap<String, String>,
     #[serde(default)]
     pub pinned: bool,
-    /// Stage B: terminal used for SSH.
+    /// Where the pinned panel was left (physical pixels). Not carried over by an import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_origin: Option<PinPoint>,
+    /// Terminal used for SSH (id from `terminal::list_terminals`; empty = first installed).
     #[serde(default)]
     pub terminal_app: String,
     /// "rack" | "stack" | "drive"
@@ -139,13 +151,29 @@ impl AppConfig {
         }
     }
 
+    /// Applies what the Settings window owns (servers, Docker readers, notifications, terminal,
+    /// language, text size, tray icon) on top of the stored config. Everything else (names, icons,
+    /// overrides, GPU readers, pin state and position) keeps the stored value, so a Settings window
+    /// that was open for a long time cannot overwrite changes made in the panel meanwhile.
+    pub fn apply_settings(&self, incoming: &AppConfig) -> AppConfig {
+        let mut c = self.clone();
+        c.servers = incoming.servers.clone();
+        c.docker_hosts = incoming.docker_hosts.clone();
+        c.notifications = incoming.notifications;
+        c.terminal_app = incoming.terminal_app.clone();
+        c.language = incoming.language.clone();
+        c.text_scale = incoming.text_scale.clamp(0.8, 1.8);
+        c.menu_bar_icon = incoming.menu_bar_icon.clone();
+        c.merge_secrets_from(self);
+        c
+    }
+
     pub fn server(&self, id: &str) -> Option<&ServerConfig> {
         self.servers.iter().find(|s| s.id == id)
     }
 }
 
 impl ServerConfig {
-    #[allow(dead_code)] // STAGE B: SSH from the panel
     pub fn ssh_user_or_root(&self) -> String {
         match self.ssh_user.as_deref().map(str::trim) {
             Some(u) if !u.is_empty() => u.to_string(),
@@ -157,6 +185,11 @@ impl ServerConfig {
 /// Parses a config file (HomeLab Tray or ProxmoxBar flavour), applying the same
 /// migrations as the Swift app.
 pub fn parse_config(text: &str) -> Result<AppConfig, String> {
+    parse_config_ex(text).map(|(c, _)| c)
+}
+
+/// Like `parse_config`; the flag says that SF Symbol icon names were converted (the file should be rewritten).
+pub fn parse_config_ex(text: &str) -> Result<(AppConfig, bool), String> {
     let mut v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let obj = v.as_object_mut().ok_or("config is not a JSON object")?;
     // Legacy text size keyword.
@@ -177,19 +210,54 @@ pub fn parse_config(text: &str) -> Result<AppConfig, String> {
     }
     cfg.text_scale = cfg.text_scale.clamp(0.8, 1.8);
     if !["rack", "stack", "drive"].contains(&cfg.menu_bar_icon.as_str()) {
-        cfg.menu_bar_icon = map_menu_icon(&cfg.menu_bar_icon).into();
+        cfg.menu_bar_icon = iconmap::map_menu_icon(&cfg.menu_bar_icon).into();
     }
     for s in &mut cfg.servers {
         s.has_secret = false;
     }
-    Ok(cfg)
+    let changed = iconmap::migrate_icons(&mut cfg.icons);
+    Ok((cfg, changed))
 }
 
+#[cfg(test)]
 pub fn load_from(path: &Path) -> AppConfig {
     match std::fs::read_to_string(path) {
         Ok(text) => parse_config(&text).unwrap_or_default(),
         Err(_) => AppConfig::default(),
     }
+}
+
+/// Loads the config; if it still had SF Symbol icon names they are converted and the file is rewritten.
+pub fn load_and_migrate(path: &Path) -> AppConfig {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match parse_config_ex(&text) {
+            Ok((cfg, changed)) => {
+                if changed {
+                    let _ = save_to(path, &cfg);
+                }
+                cfg
+            }
+            Err(_) => AppConfig::default(),
+        },
+        Err(_) => AppConfig::default(),
+    }
+}
+
+/// Serializes the whole config for a backup file, token secrets included.
+pub fn export_json(cfg: &AppConfig) -> Result<String, String> {
+    let mut c = cfg.clone();
+    for s in &mut c.servers {
+        s.has_secret = false;
+        if s.token_secret.as_deref().map_or(false, str::is_empty) {
+            s.token_secret = None;
+        }
+    }
+    serde_json::to_string_pretty(&c).map_err(|e| e.to_string())
+}
+
+/// Writes a file readable only by the owner (0600 on unix).
+pub fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_private(path, data)
 }
 
 /// Writes the config atomically with 0600 permissions on unix (it contains token secrets).
@@ -234,77 +302,15 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, data)
 }
 
-// ---- ProxmoxBar import ------------------------------------------------------------------------
+// ---- import ------------------------------------------------------------------------------------
 
-/// SF Symbol name (ProxmoxBar) -> closest Lucide icon name. Unknown -> `None` (default icon).
-pub fn map_icon(sf: &str) -> Option<&'static str> {
-    Some(match sf {
-        "film" => "film",
-        "house" => "house",
-        "externaldrive" | "externaldrive.connected.to.line.below" => "hard-drive",
-        "arrow.down.circle" => "circle-arrow-down",
-        "square.stack.3d.up" => "layers",
-        "cpu" => "cpu",
-        "doc.text.magnifyingglass" => "file-search",
-        "airplane" => "plane",
-        "testtube.2" => "test-tubes",
-        "cylinder.split.1x2" => "database",
-        "tag" => "tag",
-        "heart.text.square" => "heart",
-        "rectangle.3.group" => "layout-dashboard",
-        "globe" => "globe",
-        "point.3.connected.trianglepath.dotted" => "workflow",
-        "wrench.and.screwdriver" => "wrench",
-        "star" => "star",
-        "bolt" => "zap",
-        "music.note" => "music",
-        "photo" => "image",
-        "gamecontroller" => "gamepad-2",
-        "printer" => "printer",
-        "wifi" => "wifi",
-        "lock" => "lock",
-        "terminal" => "terminal",
-        "chart.bar" => "chart-bar",
-        "calendar" => "calendar",
-        "envelope" => "mail",
-        "cloud" => "cloud",
-        "network" => "network",
-        "gearshape" => "settings",
-        "folder" => "folder",
-        "server.rack" => "server",
-        "display" => "monitor",
-        "shippingbox" => "package",
-        "cube" => "box",
-        "square.dashed" => "square-dashed",
-        _ => return None,
-    })
-}
-
-pub fn map_menu_icon(sf: &str) -> &'static str {
-    match sf {
-        "square.stack.3d.up" => "stack",
-        "externaldrive.connected.to.line.below" | "externaldrive" => "drive",
-        _ => "rack",
-    }
-}
-
-/// Parses a ProxmoxBar `config.json` and converts icon names. The result is a normal config.
-pub fn import_proxmoxbar(text: &str) -> Result<AppConfig, String> {
+/// Parses a config file in either format (HomeLab Tray or the old ProxmoxBar one, detected by
+/// its content: SF Symbol names are converted) for an import. The pinned position of another
+/// computer / app is dropped. Token secrets in the file are kept.
+pub fn import_config(text: &str) -> Result<AppConfig, String> {
     let mut cfg = parse_config(text)?;
-    cfg.icons = cfg
-        .icons
-        .iter()
-        .filter_map(|(k, v)| {
-            // Already a Lucide name (contains no dot and is not a known SF name)? keep it.
-            match map_icon(v) {
-                Some(m) => Some((k.clone(), m.to_string())),
-                None if !v.contains('.') && !v.is_empty() => Some((k.clone(), v.clone())),
-                None => None,
-            }
-        })
-        .collect();
+    cfg.pinned_origin = None;
     cfg.extra.remove("pinnedOrigin");
-    cfg.language = "auto".into();
     Ok(cfg)
 }
 
@@ -346,17 +352,58 @@ mod tests {
         assert!(c.pinned);
         assert_eq!(c.menu_bar_icon, "stack");
         assert_eq!(c.language, "auto");
-        assert!(c.extra.contains_key("pinnedOrigin"));
+        assert_eq!(c.pinned_origin, Some(PinPoint { x: 10.0, y: 20.0 }));
     }
 
     #[test]
     fn import_maps_icons() {
-        let c = import_proxmoxbar(OLD).unwrap();
+        let c = import_config(OLD).unwrap();
         assert_eq!(c.icons.get("srv1/100").map(String::as_str), Some("house"));
         assert_eq!(c.icons.get("srv1/101").map(String::as_str), Some("hard-drive"));
         assert_eq!(c.icons.get("srv1").map(String::as_str), Some("server"));
         assert!(!c.icons.contains_key("srv1/102"), "unknown symbol -> default");
         assert!(!c.extra.contains_key("pinnedOrigin"));
+        assert!(c.pinned_origin.is_none());
+        assert_eq!(c.servers[0].token_secret.as_deref(), Some("s3cret"), "secrets are imported");
+    }
+
+    #[test]
+    fn load_converts_sf_names_and_rewrites_file() {
+        let dir = std::env::temp_dir().join(format!("homelab-tray-mig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, OLD).unwrap();
+        let c = load_and_migrate(&path);
+        assert_eq!(c.icons.get("srv1/101").map(String::as_str), Some("hard-drive"));
+        assert_eq!(c.icons.get("srv1").map(String::as_str), Some("server"));
+        assert!(!c.icons.contains_key("srv1/102"));
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(on_disk.contains("hard-drive") && !on_disk.contains("externaldrive"), "file was rewritten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_includes_secrets_and_round_trips() {
+        let c = parse_config(OLD).unwrap();
+        let json = export_json(&c).unwrap();
+        assert!(json.contains("s3cret"));
+        let back = import_config(&json).unwrap();
+        assert_eq!(back.servers[0].token_secret.as_deref(), Some("s3cret"));
+        assert_eq!(back.servers.len(), 2);
+    }
+
+    #[test]
+    fn settings_save_keeps_panel_owned_fields() {
+        let stored = parse_config(OLD).unwrap();
+        let mut ui = stored.redacted();
+        ui.names.clear(); // stale copy in the Settings window
+        ui.pinned = false;
+        ui.language = "it".into();
+        let merged = stored.apply_settings(&ui);
+        assert_eq!(merged.names.get("srv1/100").map(String::as_str), Some("Home"));
+        assert!(merged.pinned);
+        assert_eq!(merged.language, "it");
+        assert_eq!(merged.servers[0].token_secret.as_deref(), Some("s3cret"));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Tray icon, panel window (borderless, under the tray icon) and settings window.
 
 use crate::commands::{load_config, request_refresh};
+use crate::config::{self, PinPoint};
+use crate::ctxmenu::CustomizeTarget;
 use crate::state::{AppState, TrayItems};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -14,6 +16,7 @@ use tauri::{
 
 pub const PANEL: &str = "panel";
 pub const SETTINGS: &str = "settings";
+pub const CUSTOMIZE: &str = "customize";
 pub const PANEL_BASE_WIDTH: f64 = 340.0;
 
 pub fn create_panel(app: &AppHandle, scale: f64) -> tauri::Result<()> {
@@ -31,10 +34,10 @@ pub fn create_panel(app: &AppHandle, scale: f64) -> tauri::Result<()> {
         .visible_on_all_workspaces(true)
         .build()?;
     let handle = app.clone();
-    win.on_window_event(move |e| {
-        if let WindowEvent::Focused(false) = e {
-            hide_on_blur(&handle);
-        }
+    win.on_window_event(move |e| match e {
+        WindowEvent::Focused(false) => hide_on_blur(&handle),
+        WindowEvent::Moved(_) => on_moved(&handle),
+        _ => {}
     });
     Ok(())
 }
@@ -44,24 +47,37 @@ fn hide_on_blur(app: &AppHandle) {
     if st.pinned.load(Ordering::SeqCst) {
         return;
     }
+    // A native context menu of the panel is open: losing focus is expected.
+    if st.ctx_until.lock().unwrap().map_or(false, |t| t > Instant::now()) {
+        return;
+    }
     if let Some(w) = app.get_webview_window(PANEL) {
         if w.is_visible().unwrap_or(false) {
             *st.last_blur_hide.lock().unwrap() = Some(Instant::now());
-            let _ = w.hide();
+            hide_panel(app);
         }
     }
 }
 
+/// Hides the panel and tells the UI (it stops the live polling).
 pub fn hide_panel(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(PANEL) {
         let _ = w.hide();
+    }
+    app.state::<AppState>().panel_visible.store(false, Ordering::SeqCst);
+    let _ = app.emit("panel-visible", false);
+}
+
+pub fn hide_unless_pinned(app: &AppHandle) {
+    if !app.state::<AppState>().pinned.load(Ordering::SeqCst) {
+        hide_panel(app);
     }
 }
 
 pub fn toggle_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
     if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
+        hide_panel(app);
         return;
     }
     let st = app.state::<AppState>();
@@ -73,11 +89,83 @@ pub fn toggle_panel(app: &AppHandle) {
 
 pub fn show_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
-    position_panel(app, &w);
+    let st = app.state::<AppState>();
+    let mut placed = false;
+    if st.pinned.load(Ordering::SeqCst) {
+        if let Some(o) = load_config(app).pinned_origin {
+            placed = move_to_origin(app, &w, o);
+        }
+    }
+    if !placed {
+        position_panel(app, &w);
+    }
     let _ = w.show();
     let _ = w.set_focus();
+    st.panel_visible.store(true, Ordering::SeqCst);
     let _ = app.emit("panel-shown", ());
+    let _ = app.emit("panel-visible", true);
     request_refresh(app, false);
+}
+
+fn mark_programmatic(app: &AppHandle) {
+    *app.state::<AppState>().programmatic_move.lock().unwrap() = Some(Instant::now());
+}
+
+/// Moves the pinned panel to its remembered position if that is still on a monitor.
+fn move_to_origin(app: &AppHandle, w: &WebviewWindow, o: PinPoint) -> bool {
+    let mons = w.available_monitors().unwrap_or_default();
+    let on_screen = mons.iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        o.x + 20.0 >= p.x as f64 && o.x + 20.0 < p.x as f64 + s.width as f64 && o.y + 20.0 >= p.y as f64 && o.y + 20.0 < p.y as f64 + s.height as f64
+    });
+    if !on_screen {
+        return false;
+    }
+    mark_programmatic(app);
+    w.set_position(PhysicalPosition::new(o.x as i32, o.y as i32)).is_ok()
+}
+
+/// The user moved the (pinned) panel: remember where, saved 0.4 s after the last move.
+fn on_moved(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if !st.pinned.load(Ordering::SeqCst) || !st.panel_visible.load(Ordering::SeqCst) {
+        return;
+    }
+    if st.programmatic_move.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(500)) {
+        return;
+    }
+    save_origin_later(app);
+}
+
+fn save_origin_later(app: &AppHandle) {
+    let gen = app.state::<AppState>().origin_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let st = app.state::<AppState>();
+        if st.origin_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let Some(w) = app.get_webview_window(PANEL) else { return };
+        let Ok(p) = w.outer_position() else { return };
+        let mut cfg = load_config(&app);
+        cfg.pinned_origin = Some(PinPoint { x: p.x as f64, y: p.y as f64 });
+        let _ = config::save_to(&crate::commands::config_path(&app), &cfg);
+    });
+}
+
+/// Pin toggled: pinned panels stay on top / can be dragged; unpinned ones go back under the tray icon.
+pub fn apply_pin(app: &AppHandle, pinned: bool) {
+    app.state::<AppState>().pinned.store(pinned, Ordering::SeqCst);
+    let Some(w) = app.get_webview_window(PANEL) else { return };
+    let _ = w.set_always_on_top(true);
+    if w.is_visible().unwrap_or(false) {
+        if pinned {
+            save_origin_later(app);
+        } else {
+            position_panel(app, &w);
+        }
+    }
 }
 
 /// Places the panel next to the tray icon.
@@ -88,6 +176,7 @@ pub fn show_panel(app: &AppHandle) {
 ///   top right on Linux (GNOME/KDE top bars), bottom right on Windows.
 pub fn position_panel(app: &AppHandle, w: &WebviewWindow) {
     use tauri_plugin_positioner::{Position, WindowExt};
+    mark_programmatic(app);
     #[cfg(target_os = "macos")]
     {
         let _ = app;
@@ -133,9 +222,7 @@ fn place_near_rect(w: &WebviewWindow, (tx, ty, tw, th): (f64, f64, f64, f64)) {
 }
 
 pub fn open_settings(app: &AppHandle) {
-    if !app.state::<AppState>().pinned.load(Ordering::SeqCst) {
-        hide_panel(app);
-    }
+    hide_unless_pinned(app);
     if let Some(w) = app.get_webview_window(SETTINGS) {
         let _ = w.show();
         let _ = w.unminimize();
@@ -153,31 +240,96 @@ pub fn open_settings(app: &AppHandle) {
     }
 }
 
+/// Opens (or reuses) the Customize window for a row.
+pub fn open_customize(app: &AppHandle, target: CustomizeTarget) {
+    *app.state::<AppState>().customize_target.lock().unwrap() = Some(target.clone());
+    if let Some(w) = app.get_webview_window(CUSTOMIZE) {
+        let _ = app.emit_to(CUSTOMIZE, "customize-target", target);
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, CUSTOMIZE, WebviewUrl::App("index.html".into()))
+        .title("Customize")
+        .inner_size(460.0, 660.0)
+        .min_inner_size(420.0, 420.0)
+        .center()
+        .build();
+    if let Ok(w) = built {
+        let _ = w.set_focus();
+    }
+}
+
 // ---- tray ------------------------------------------------------------------------------------
 
-#[cfg(target_os = "macos")]
-fn tray_image(name: &str) -> Image<'static> {
-    // Black glyph: used as a template image (the OS tints it for light / dark menu bars).
-    match name {
-        "stack" => tauri::include_image!("icons/tray/stack-dark.png"),
-        "drive" => tauri::include_image!("icons/tray/drive-dark.png"),
-        _ => tauri::include_image!("icons/tray/rack-dark.png"),
+/// `dark` = black glyph (macOS template image, or a light Windows taskbar); otherwise white.
+fn tray_image(name: &str, alert: bool, dark: bool) -> Image<'static> {
+    match (name, alert, dark) {
+        ("stack", false, true) => tauri::include_image!("icons/tray/stack-dark.png"),
+        ("stack", false, false) => tauri::include_image!("icons/tray/stack-light.png"),
+        ("stack", true, true) => tauri::include_image!("icons/tray/stack-alert-dark.png"),
+        ("stack", true, false) => tauri::include_image!("icons/tray/stack-alert-light.png"),
+        ("drive", false, true) => tauri::include_image!("icons/tray/drive-dark.png"),
+        ("drive", false, false) => tauri::include_image!("icons/tray/drive-light.png"),
+        ("drive", true, true) => tauri::include_image!("icons/tray/drive-alert-dark.png"),
+        ("drive", true, false) => tauri::include_image!("icons/tray/drive-alert-light.png"),
+        (_, false, true) => tauri::include_image!("icons/tray/rack-dark.png"),
+        (_, false, false) => tauri::include_image!("icons/tray/rack-light.png"),
+        (_, true, true) => tauri::include_image!("icons/tray/rack-alert-dark.png"),
+        (_, true, false) => tauri::include_image!("icons/tray/rack-alert-light.png"),
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn tray_image(name: &str) -> Image<'static> {
-    // White glyph: most Windows taskbars / Linux panels are dark.
-    match name {
-        "stack" => tauri::include_image!("icons/tray/stack-light.png"),
-        "drive" => tauri::include_image!("icons/tray/drive-light.png"),
-        _ => tauri::include_image!("icons/tray/rack-light.png"),
+/// Windows: is the taskbar light? (`reg query ... SystemUsesLightTheme`). Other systems: false.
+fn taskbar_is_light() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("reg")
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "SystemUsesLightTheme"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output();
+        if let Ok(o) = out {
+            return parse_reg_light(&String::from_utf8_lossy(&o.stdout)).unwrap_or(false);
+        }
+    }
+    false
+}
+
+/// Output of `reg query ... /v SystemUsesLightTheme`: "    SystemUsesLightTheme    REG_DWORD    0x1".
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn parse_reg_light(out: &str) -> Option<bool> {
+    let line = out.lines().find(|l| l.contains("SystemUsesLightTheme"))?;
+    match line.split_whitespace().last()? {
+        "0x1" => Some(true),
+        "0x0" => Some(false),
+        _ => None,
     }
 }
 
-pub fn set_tray_icon(app: &AppHandle, name: &str) {
-    if let Some(tray) = app.state::<AppState>().tray.lock().unwrap().as_ref() {
-        let _ = tray.set_icon(Some(tray_image(name)));
+/// Black glyph for macOS (template) and for a light Windows taskbar, white otherwise.
+fn want_dark(light_taskbar: bool) -> bool {
+    cfg!(target_os = "macos") || light_taskbar
+}
+
+/// Sets the tray icon from the config glyph, the alert state and the taskbar theme (only if it changed).
+pub fn update_tray(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let name = load_config(app).menu_bar_icon;
+    let alert = st.detector.lock().unwrap().has_alert();
+    let light = taskbar_is_light();
+    let want = (name.clone(), alert, light);
+    {
+        let mut shown = st.tray_shown.lock().unwrap();
+        if shown.as_ref() == Some(&want) {
+            return;
+        }
+        *shown = Some(want);
+    }
+    let guard = st.tray.lock().unwrap();
+    if let Some(tray) = guard.as_ref() {
+        let _ = tray.set_icon(Some(tray_image(&name, alert, want_dark(light))));
         #[cfg(target_os = "macos")]
         let _ = tray.set_icon_as_template(true);
     }
@@ -192,7 +344,7 @@ pub fn setup_tray(app: &AppHandle, icon_name: &str) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &refresh, &settings, &sep, &quit])?;
 
     let builder = TrayIconBuilder::with_id("main")
-        .icon(tray_image(icon_name))
+        .icon(tray_image(icon_name, false, want_dark(taskbar_is_light())))
         .tooltip("HomeLab Tray")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -221,7 +373,22 @@ pub fn setup_tray(app: &AppHandle, icon_name: &str) -> tauri::Result<()> {
 
     let st = app.state::<AppState>();
     *st.tray.lock().unwrap() = Some(tray);
+    *st.tray_shown.lock().unwrap() = Some((icon_name.to_string(), false, taskbar_is_light()));
     *st.tray_items.lock().unwrap() = Some(TrayItems { show, refresh, settings, quit });
     let _ = load_config(app); // touch config early so a broken file shows up in logs
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_reg_light;
+
+    #[test]
+    fn reads_windows_theme_value() {
+        let light = "\r\nHKEY_CURRENT_USER\\Software\\X\r\n    SystemUsesLightTheme    REG_DWORD    0x1\r\n";
+        let dark = "    SystemUsesLightTheme    REG_DWORD    0x0\n";
+        assert_eq!(parse_reg_light(light), Some(true));
+        assert_eq!(parse_reg_light(dark), Some(false));
+        assert_eq!(parse_reg_light("garbage"), None);
+    }
 }
