@@ -64,7 +64,13 @@ pub fn hide_panel(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(PANEL) {
         let _ = w.hide();
     }
-    app.state::<AppState>().panel_visible.store(false, Ordering::SeqCst);
+    let st = app.state::<AppState>();
+    // Like ProxmoxBar: closing the panel after seeing it clears the red dots.
+    if st.panel_visible.load(Ordering::SeqCst) {
+        st.detector.lock().unwrap().clear_flags();
+        st.snapshot.lock().unwrap().flagged.clear();
+    }
+    st.panel_visible.store(false, Ordering::SeqCst);
     let _ = app.emit("panel-visible", false);
 }
 
@@ -102,6 +108,8 @@ pub fn show_panel(app: &AppHandle) {
     let _ = w.show();
     let _ = w.set_focus();
     st.panel_visible.store(true, Ordering::SeqCst);
+    st.detector.lock().unwrap().acknowledge();
+    update_tray(app);
     let _ = app.emit("panel-shown", ());
     let _ = app.emit("panel-visible", true);
     request_refresh(app, false);

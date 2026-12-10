@@ -83,6 +83,10 @@ async fn run_refresh(app: &AppHandle) {
     let (events, flagged) = {
         let mut d = st.detector.lock().unwrap();
         let ev = d.update(&sections, &cfg.names);
+        // Something went down while the user is looking at the panel: no alert icon needed.
+        if st.panel_visible.load(std::sync::atomic::Ordering::SeqCst) {
+            d.acknowledge();
+        }
         (ev, d.flagged())
     };
     if cfg.notifications && !events.is_empty() {

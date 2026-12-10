@@ -3,7 +3,8 @@
 //! Keys: "srv:<serverId>" for a server, "<serverId>/<vmid>" for a guest,
 //! "c:<guestKey>|<dockerHost>/<name>" for a Docker container.
 //! A transition running -> stopped / unreachable produces exactly one event; the key stays
-//! "flagged" (red dot, alert tray icon) until the item is running again.
+//! "flagged" (red dot) until it runs again or the panel is closed after being seen; the alert
+//! tray icon is on from the event until the panel is opened (same as the macOS app).
 
 use crate::refresh::Section;
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,9 @@ pub struct Detector {
     owner_row: HashMap<String, String>,
     first_done: bool,
     flagged: HashSet<String>,
+    /// Alert tray icon on: set by a new "went down" event while the panel is hidden,
+    /// switched off when the panel is opened (the user has seen it), like ProxmoxBar.
+    alert_active: bool,
 }
 
 fn display(names: &HashMap<String, String>, key: &str, original: &str) -> String {
@@ -51,7 +55,17 @@ impl Detector {
     }
 
     pub fn has_alert(&self) -> bool {
-        !self.flagged.is_empty()
+        self.alert_active
+    }
+
+    /// Panel opened: the user has seen the red dots, the tray icon goes back to normal.
+    pub fn acknowledge(&mut self) {
+        self.alert_active = false;
+    }
+
+    /// Panel closed after being seen: red dots are cleared too.
+    pub fn clear_flags(&mut self) {
+        self.flagged.clear();
     }
 
     /// Feeds the result of a refresh; returns the new "went down" events (empty on the first refresh).
@@ -153,6 +167,9 @@ impl Detector {
         for e in &events {
             self.flagged.insert(e.key.clone());
         }
+        if !events.is_empty() {
+            self.alert_active = true;
+        }
         events
     }
 }
@@ -207,11 +224,31 @@ mod tests {
         // still stopped: no second notification, still flagged
         assert!(d.update(&[sec(None, vec![row(false, None)])], &names).is_empty());
         assert!(d.has_alert());
-        // running again: flag cleared, no notification
+        // running again: flag cleared, no notification; alert icon stays until the panel is opened
         assert!(d.update(&[sec(None, vec![row(true, None)])], &names).is_empty());
+        assert!(d.flagged().is_empty());
+        assert!(d.has_alert());
+        d.acknowledge();
         assert!(!d.has_alert());
         // and a new stop notifies again
         assert_eq!(d.update(&[sec(None, vec![row(false, None)])], &names).len(), 1);
+    }
+
+    #[test]
+    fn panel_open_acknowledges_and_close_clears_dots() {
+        let names = HashMap::new();
+        let mut d = Detector::default();
+        d.update(&[sec(None, vec![row(true, None)])], &names);
+        d.update(&[sec(None, vec![row(false, None)])], &names);
+        assert!(d.has_alert());
+        d.acknowledge(); // panel opened
+        assert!(!d.has_alert());
+        assert_eq!(d.flagged(), vec!["s1/100".to_string()], "red dot still visible while the panel is open");
+        d.clear_flags(); // panel closed
+        assert!(d.flagged().is_empty());
+        // still stopped at the next refresh: no new event, no dot, no alert
+        assert!(d.update(&[sec(None, vec![row(false, None)])], &names).is_empty());
+        assert!(d.flagged().is_empty() && !d.has_alert());
     }
 
     #[test]
@@ -225,6 +262,8 @@ mod tests {
         assert_eq!(ev[0].key, "c:s1/100|dk/app");
         // running again
         d.update(&[sec(None, vec![row(true, Some(true))])], &names);
+        assert!(d.flagged().is_empty());
+        d.acknowledge();
         assert!(!d.has_alert());
         // server unreachable: one event for the server, children are "unknown" (no event, no flag)
         let ev = d.update(&[sec(Some("unreachable"), vec![])], &names);
@@ -236,7 +275,7 @@ mod tests {
         // still down: nothing new; back up: cleared and the guests are not reported as stopped
         assert!(d.update(&[sec(Some("unreachable"), vec![])], &names).is_empty());
         assert!(d.update(&[sec(None, vec![row(true, Some(true))])], &names).is_empty());
-        assert!(!d.has_alert());
+        assert!(d.flagged().is_empty());
     }
 
     #[test]
