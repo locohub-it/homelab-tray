@@ -181,3 +181,26 @@ button { font: inherit; color: inherit; }
   width: 100%; padding: 0.4em 0.55em; border-radius: 7px; border: 1px solid var(--border);
   background: var(--card); color: var(--fg); font: inherit;
 }
+
+/* ---- "How to install" help sheet ---- */
+.modal-back {
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.45); padding: 1em;
+}
+.modal {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 12px;
+  width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; gap: 0.7em; padding: 1em 1.1em;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.modal h3 { margin: 0; font-size: 14px; }
+.modal-body { overflow-y: auto; display: flex; flex-direction: column; gap: 0.6em; min-height: 0; }
+.modal-body p { margin: 0; font-size: 13px; line-height: 1.4; }
+.codebox { position: relative; }
+.codebox pre {
+  margin: 0; padding: 0.7em 0.8em; padding-right: 5.5em; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px;
+  max-height: 260px; overflow: auto; white-space: pre; user-select: text;
+}
+.codebox .copy { position: absolute; top: 0.4em; right: 0.4em; padding: 0.25em 0.6em; font-size: 12px; }
+.actions.end { justify-content: flex-end; }
+.help-link { align-self: flex-start; }

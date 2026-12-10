@@ -139,5 +139,18 @@
   "customize.gpu": "URL del lettore GPU",
   "customize.gpuHint": "Facoltativo: indirizzo del lettore GPU (vedi extras/gpu-reader) per mostrare il carico della GPU.",
   "customize.save": "Salva",
-  "customize.reset": "Ripristina"
+  "customize.reset": "Ripristina",
+  "help.howTo": "Come si installa",
+  "help.copy": "Copia",
+  "help.copied": "Copiato",
+  "help.close": "Chiudi",
+  "help.useAddress": "Usa questo indirizzo",
+  "help.docker.title": "Installare il lettore Docker",
+  "help.docker.intro1": "E' un proxy in sola lettura: espone solo l'elenco dei container e non puo' cambiare nulla.",
+  "help.docker.intro2": "Eseguilo sulla macchina o LXC che fa girare Docker, ad esempio come stack di Portainer, oppure salvalo come docker-compose.yml ed esegui: docker compose up -d",
+  "help.docker.add": "Poi aggiungi qui un lettore Docker con URL http://<ip-host-docker>:{port}",
+  "help.docker.port": "Se la porta e' gia' usata, cambia il numero a sinistra di ports: nel file qui sopra (e usa quel numero nell'URL).",
+  "help.gpu.title": "Installare il lettore GPU",
+  "help.gpu.intro": "Per schede NVIDIA: esegui questo comando dentro il container o la VM che ha la GPU (es. Proxmox > il CT > Console, come root).",
+  "help.gpu.then": "Poi inserisci {url} qui."
 }

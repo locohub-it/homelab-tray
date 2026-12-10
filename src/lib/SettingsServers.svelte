@@ -7,6 +7,12 @@
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import Plus from "@lucide/svelte/icons/plus";
   import Minus from "@lucide/svelte/icons/minus";
+  import HelpModal from "./HelpModal.svelte";
+  import composeText from "../../extras/docker-socket-proxy.yml?raw";
+
+  // Port taken from the compose file (left number of the "ports:" mapping).
+  const composePort = /^\s*-\s*"?(\d+):\d+"?/m.exec(composeText.slice(composeText.indexOf("ports:")))?.[1] ?? "2375";
+  let showHelp = $state(false);
 
   let { draft = $bindable() }: { draft: AppConfig } = $props();
 
@@ -160,6 +166,7 @@
 
   <hr />
   <h3>{t("docker.title")}</h3>
+  <button class="btn help-link" onclick={() => (showHelp = true)}>{t("help.howTo")}</button>
   {#each draft.dockerHosts as d, i (i)}
     <fieldset class="box">
       <div class="field"><label for="dn-{i}">{t("docker.name")}</label><input id="dn-{i}" bind:value={d.name} /></div>
@@ -187,3 +194,13 @@
     <Plus size={14} /> {t("docker.add")}
   </button>
 </div>
+
+{#if showHelp}
+  <HelpModal
+    title={t("help.docker.title")}
+    intro={[t("help.docker.intro1"), t("help.docker.intro2")]}
+    code={composeText}
+    outro={[t("help.docker.add", { port: composePort }), t("help.docker.port")]}
+    onclose={() => (showHelp = false)}
+  />
+{/if}

@@ -1,22 +1,33 @@
 #!/usr/bin/env bash
 # Read-only NVIDIA GPU reader for HomeLab Tray.
 #
-# Run it INSIDE the container / VM that can see the GPU (nvidia-smi must work there).
-# For a Proxmox LXC, from the Proxmox host shell:
-#   pct enter <vmid>
-#   bash install.sh          # (or paste the script)
+# Run it as root INSIDE the container / VM that can see the GPU (nvidia-smi must work there).
+# For a Proxmox LXC: Proxmox > the CT > Console (or `pct enter <vmid>` on the Proxmox host), then:
+#   curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras/gpu-reader/install.sh | bash
 #
-# It installs a tiny service that answers on http://<guest-ip>:9401/gpu with GPU usage,
+# It installs a tiny systemd service that answers on http://<guest-ip>:9401/gpu with GPU usage,
 # video memory, temperature and power draw read from nvidia-smi.
 # It cannot change anything: it only runs nvidia-smi in query mode.
+# Non-interactive; safe to run again (it just refreshes the files and restarts the service).
 #
-# Then in config.json add (key = "<serverId>/<vmid>"):
-#   "gpuMonitors": { "my-server/101": "http://<guest-ip>:9401/gpu" }
-# (shown in the panel starting from a later version of HomeLab Tray)
+# Finally it prints the URL to enter in HomeLab Tray: right click the guest > Customize > "GPU reader URL".
 set -euo pipefail
 
-command -v nvidia-smi >/dev/null || { echo "ERROR: nvidia-smi not found in this system."; exit 1; }
-command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3; }
+if [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: this script must run as root (open the console as root, or use: curl ... | sudo bash)." >&2
+  exit 1
+fi
+command -v nvidia-smi >/dev/null || { echo "ERROR: nvidia-smi not found: run this inside the container/VM that has the NVIDIA GPU." >&2; exit 1; }
+command -v systemctl >/dev/null || { echo "ERROR: systemd (systemctl) not found." >&2; exit 1; }
+if ! command -v python3 >/dev/null; then
+  if command -v apt-get >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq && apt-get install -y -qq python3
+  else
+    echo "ERROR: python3 is required and could not be installed automatically." >&2
+    exit 1
+  fi
+fi
 
 mkdir -p /opt/homelab-gpu-reader
 cat > /opt/homelab-gpu-reader/gpu_reader.py <<'PY'
@@ -84,7 +95,13 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now homelab-gpu-reader
+systemctl enable homelab-gpu-reader
+systemctl restart homelab-gpu-reader
 sleep 2
 echo "--- Test:"
 python3 -c 'import urllib.request;print(urllib.request.urlopen("http://127.0.0.1:9401/gpu",timeout=5).read().decode())'
+
+IP="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+echo
+echo "Done. Enter this URL in HomeLab Tray (right click the guest > Customize > GPU reader URL):"
+echo "  http://${IP:-<this-machine-ip>}:9401/gpu"

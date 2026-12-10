@@ -8,6 +8,11 @@
   import { pickerIcons } from "./icons";
   import Icon from "./Icon.svelte";
   import type { CustomizeTarget } from "./types";
+  import HelpModal from "./HelpModal.svelte";
+
+  const GPU_CMD =
+    "curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras/gpu-reader/install.sh | bash";
+  let showHelp = $state(false);
 
   let target = $state<CustomizeTarget | null>(null);
   let name = $state("");
@@ -40,6 +45,19 @@
   });
 
   const isGuest = $derived(target?.kind === "guest");
+
+  // Best known IP of this guest: manual override first, then what the panel read from Proxmox.
+  const guestIp = $derived.by(() => {
+    if (!target) return "";
+    const manual = ip.trim();
+    if (manual) return manual;
+    for (const sec of app.snapshot.sections) {
+      const row = sec.rows.find((r) => r.id === target!.key);
+      if (row?.ip) return row.ip;
+    }
+    return "";
+  });
+  const suggestedUrl = $derived(`http://${guestIp || "<guest-ip>"}:9401/gpu`);
 
   async function save(reset: boolean) {
     if (!target) return;
@@ -97,7 +115,10 @@
           </div>
           <div class="field col">
             <label class="label" for="c-gpu">{t("customize.gpu")}</label>
-            <input id="c-gpu" bind:value={gpu} placeholder="http://192.168.1.50:9401/gpu" />
+            <div class="actions" style="width: 100%">
+              <input id="c-gpu" style="flex: 1" bind:value={gpu} placeholder="http://192.168.1.50:9401/gpu" />
+              <button class="btn" onclick={() => (showHelp = true)}>{t("help.howTo")}</button>
+            </div>
             <p class="note">{t("customize.gpuHint")}</p>
           </div>
         {/if}
@@ -111,3 +132,25 @@
     <button class="btn primary" onclick={() => save(false)}>{t("customize.save")}</button>
   </footer>
 </div>
+
+{#if showHelp}
+  <HelpModal
+    title={t("help.gpu.title")}
+    intro={[t("help.gpu.intro")]}
+    code={GPU_CMD}
+    outro={[t("help.gpu.then", { url: suggestedUrl })]}
+    onclose={() => (showHelp = false)}
+  >
+    {#snippet extra()}
+      {#if guestIp}
+        <button
+          class="btn help-link"
+          onclick={() => {
+            gpu = suggestedUrl;
+            showHelp = false;
+          }}>{t("help.useAddress")}</button
+        >
+      {/if}
+    {/snippet}
+  </HelpModal>
+{/if}
