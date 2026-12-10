@@ -1,0 +1,33 @@
+# Read-only Docker reader for HomeLab Tray.
+#
+# Lets the app LIST your containers (name, state, published ports) and nothing else:
+# it cannot start, stop, create or delete anything (POST=0 blocks every change).
+#
+# Deploy it on the machine / LXC that runs Docker:
+#   - Portainer: Stacks -> Add stack -> name "homelab-tray-reader" -> Web editor -> paste -> Deploy
+#   - or plain Docker: docker compose -f docker-socket-proxy.yml up -d
+#
+# Then in HomeLab Tray: Settings -> Servers -> Docker readers -> "Add Docker reader"
+#   URL: http://<docker-host-ip>:2375   Show under: the guest that runs Docker.
+#
+# SECURITY: the proxy has no authentication. Only expose it on a trusted LAN
+# (or bind it to one interface, e.g. "192.168.1.20:2375:2375") and never forward it to the internet.
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: homelab-tray-docker-reader
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1   # list of containers: the only thing the app needs
+      POST: 0         # no changes allowed
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      SERVICES: 0
+      TASKS: 0
+      EXEC: 0
+      INFO: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "2375:2375"   # change the left number if 2375 is already used on the host
