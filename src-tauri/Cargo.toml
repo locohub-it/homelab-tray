@@ -1,6 +1,6 @@
 [package]
 name = "homelab-tray"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cross-platform tray app that shows your Proxmox VMs, LXC and Docker containers"
 authors = ["HomeLab Tray contributors"]
 license = "MIT"
