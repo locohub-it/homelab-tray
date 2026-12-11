@@ -1,16 +1,45 @@
 <script lang="ts">
   import { t } from "./i18n.svelte";
-  import { bytes, gpuLine, pair, pct, uptime } from "./fmt";
+  import { bytes, gpuLine, num, pair, pct, tempList, uptime } from "./fmt";
   import StatBar from "./StatBar.svelte";
   import type { GuestRow, LiveData, Section } from "./types";
 
-  let { kind, row, section, data }: { kind: "guest" | "server"; row?: GuestRow; section?: Section; data?: LiveData } = $props();
+  let {
+    kind,
+    row,
+    section,
+    data,
+    running = true,
+  }: { kind: "guest" | "server" | "container"; row?: GuestRow; section?: Section; data?: LiveData; running?: boolean } = $props();
   const g = $derived(data?.guest ?? null);
   const n = $derived(data?.node ?? null);
+  const c = $derived(data?.container ?? null);
+  const temps = $derived(tempList(data?.temps ?? []));
 </script>
 
-<div class="stats" class:server={kind === "server"}>
-  {#if kind === "server"}
+<div class="stats" class:server={kind === "server"} class:sub={kind === "container"}>
+  {#if kind === "container"}
+    {#if !running}
+      <p class="note">{t("stats.stopped")}</p>
+    {:else if c}
+      <StatBar label={t("stats.cpu")} fraction={c.cpuPct / (100 * c.cpus)} value={`${num(c.cpuPct, 0)}% · ${t("stats.cores", { n: c.cpus })}`} />
+      <StatBar label={t("stats.ram")} fraction={c.memLimit > 0 ? c.memUsed / c.memLimit : 0} value={c.memLimit > 0 ? pair(c.memUsed, c.memLimit) : bytes(c.memUsed)} />
+      {#if c.uptime != null || c.netRx != null}
+        <p class="note">
+          {#if c.uptime != null}{t("stats.up", { time: uptime(c.uptime) })}{/if}{#if c.uptime != null && c.netRx != null}
+            ·
+          {/if}{#if c.netRx != null}{t("stats.network")} ↓ {bytes(c.netRx)} ↑ {bytes(c.netTx ?? 0)}{/if}
+        </p>
+      {/if}
+      {#if c.blkRead != null}
+        <p class="note">{t("stats.io", { read: bytes(c.blkRead), write: bytes(c.blkWrite ?? 0) })}</p>
+      {/if}
+    {:else if data}
+      <p class="note">{t("stats.containerUnavailable")}</p>
+    {:else}
+      <p class="note">{t("stats.loading")}</p>
+    {/if}
+  {:else if kind === "server"}
     {#if section?.error}
       <p class="note">{t("stats.unreachable")}</p>
     {:else if n}
@@ -20,6 +49,13 @@
       {#each data?.storages ?? [] as st (st.name)}
         <StatBar label={st.name} fraction={st.used / st.total} value={pair(st.used, st.total)} sub={t("stats.free", { size: bytes(st.avail) })} />
       {/each}
+      {#if temps.length}
+        <div class="temps" title={t("stats.temps")}>
+          {#each temps as x (x.name)}
+            <span class="temp {x.level}"><span class="tn">{x.name}</span> {num(x.celsius, 0)} °C</span>
+          {/each}
+        </div>
+      {/if}
     {:else}
       <p class="note">{t("stats.loading")}</p>
     {/if}

@@ -6,6 +6,8 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import ExternalLink from "@lucide/svelte/icons/external-link";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { api } from "./api";
   import { app } from "./store.svelte";
   import { t, errText } from "./i18n.svelte";
@@ -133,6 +135,11 @@
       notifServerError: t("notif.serverError", { server: "{server}", error: "{error}" }),
       notifGone: t("notif.gone"),
       errorTitle: t("app.name"),
+      notifResourceTitle: t("notif.resourceTitle", { name: "{name}", metric: "{metric}", value: "{value}" }),
+      notifResourceBody: t("notif.resourceBody", { server: "{server}", limit: "{limit}", minutes: "{minutes}" }),
+      metricCpu: t("stats.cpu"),
+      metricRam: t("stats.ram"),
+      metricDisk: t("stats.disk"),
     });
   });
 
@@ -254,6 +261,7 @@
       {/if}
       {#each r.containers ?? [] as c (c.id)}
         {@const key = `docker:${c.dockerHost}/${c.name}`}
+        {@const ckey = `c:${r.id}|${c.id}`}
         <div
           class="row sub-row"
           class:disabled={!c.url}
@@ -269,8 +277,21 @@
           <span class="name small">{displayName(key, c.name)}</span>
           <span class="spacer"></span>
           {#if containerDetail(c)}<span class="ip">{containerDetail(c)}</span>{/if}
-          <Dot color={c.running ? "green" : flagged.has(`c:${r.id}|${c.id}`) ? "red" : "gray"} size={0.5} />
+          <button
+            class="go icon-btn"
+            title={expanded[ckey] ? t("stats.collapseContainer") : t("stats.expandContainer")}
+            onclick={(e) => {
+              e.stopPropagation();
+              toggle(ckey);
+            }}
+          >
+            {#if expanded[ckey]}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
+          </button>
+          <Dot color={c.running ? "green" : flagged.has(ckey) ? "red" : "gray"} size={0.5} />
         </div>
+        {#if expanded[ckey]}
+          <Stats kind="container" running={c.running} data={live[ckey]} />
+        {/if}
       {/each}
       {#if r.dockerError}
         <p class="err sub-err">{errText(r.dockerError)}</p>

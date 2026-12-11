@@ -20,6 +20,11 @@ export interface BackendLabels {
   notifServerError: string;
   notifGone: string;
   errorTitle: string;
+  notifResourceTitle: string;
+  notifResourceBody: string;
+  metricCpu: string;
+  metricRam: string;
+  metricDisk: string;
 }
 
 export const api = {

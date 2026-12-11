@@ -1,3 +1,4 @@
+mod alerts;
 mod arp;
 mod commands;
 mod config;
@@ -66,7 +67,8 @@ pub fn run() {
             handle.state::<state::AppState>().pinned.store(cfg.pinned, Ordering::SeqCst);
             panel::create_panel(&handle, cfg.text_scale)?;
             panel::setup_tray(&handle, &cfg.menu_bar_icon)?;
-            commands::spawn_refresh_loop(handle);
+            commands::spawn_refresh_loop(handle.clone());
+            alerts::spawn_loop(handle);
             Ok(())
         })
         .build(tauri::generate_context!())

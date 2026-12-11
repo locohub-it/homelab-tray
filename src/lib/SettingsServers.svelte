@@ -13,6 +13,12 @@
   // Port taken from the compose file (left number of the "ports:" mapping).
   const composePort = /^\s*-\s*"?(\d+):\d+"?/m.exec(composeText.slice(composeText.indexOf("ports:")))?.[1] ?? "2375";
   let showHelp = $state(false);
+  const TEMP_CMD =
+    "curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras/temp-reader/install.sh | bash";
+  /** server whose temperature-reader help is open */
+  let tempHelp = $state<ServerConfig | null>(null);
+  /** "https://10.0.0.5:8006/x" -> "10.0.0.5" */
+  const hostOnly = (h: string) => h.trim().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "");
 
   let { draft = $bindable() }: { draft: AppConfig } = $props();
 
@@ -129,6 +135,11 @@
         <label for="f-{s.id}">{t("servers.fingerprint")}</label>
         <input id="f-{s.id}" class="mono" bind:value={s.fingerprint} placeholder="AA:BB:CC:…" />
       </div>
+      <div class="field">
+        <label class="wrap" for="tr-{s.id}">{t("servers.tempReader")}</label>
+        <input id="tr-{s.id}" bind:value={s.tempReaderUrl} placeholder={t("servers.tempReaderPlaceholder")} />
+        <button class="btn" onclick={() => (tempHelp = s)}>{t("help.howTo")}</button>
+      </div>
 
       {#if pendingFp[s.id]}
         <div class="trust">
@@ -194,6 +205,27 @@
     <Plus size={14} /> {t("docker.add")}
   </button>
 </div>
+
+{#if tempHelp}
+  {@const sug = `http://${hostOnly(tempHelp.host) || "<proxmox-ip>"}:9402/temps`}
+  <HelpModal
+    title={t("help.temp.title")}
+    intro={[t("help.temp.intro")]}
+    code={TEMP_CMD}
+    outro={[t("help.temp.then", { url: sug })]}
+    onclose={() => (tempHelp = null)}
+  >
+    {#snippet extra()}
+      <button
+        class="btn help-link"
+        onclick={() => {
+          if (tempHelp) tempHelp.tempReaderUrl = sug;
+          tempHelp = null;
+        }}>{t("help.useAddress")}</button
+      >
+    {/snippet}
+  </HelpModal>
+{/if}
 
 {#if showHelp}
   <HelpModal

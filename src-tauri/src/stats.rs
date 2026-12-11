@@ -1,6 +1,8 @@
-//! Live statistics of an expanded row: guest, node + storages, GPU reader. Read-only GETs.
+//! Live statistics of an expanded row: guest, node + storages, GPU / temperature readers,
+//! Docker container. Read-only GETs.
 
 use crate::config::AppConfig;
+use crate::docker::{self, ContainerStats};
 use crate::proxmox::{GuestKind, ProxmoxClient};
 use crate::refresh::Snapshot;
 use serde::Serialize;
@@ -55,6 +57,16 @@ pub struct GpuInfo {
     pub power_limit_w: Option<f64>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TempInfo {
+    pub chip: String,
+    pub label: String,
+    pub celsius: f64,
+    pub max: Option<f64>,
+    pub crit: Option<f64>,
+}
+
 /// What the UI gets for one expanded row. A missing part means "not available (yet)".
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +77,10 @@ pub struct LiveData {
     /// A GPU reader URL is configured for this guest.
     pub gpu_configured: bool,
     pub gpus: Option<Vec<GpuInfo>>,
+    /// Docker container live stats.
+    pub container: Option<ContainerStats>,
+    /// Temperature reader sensors of a server (None = no reader configured or it did not answer).
+    pub temps: Option<Vec<TempInfo>>,
 }
 
 fn dbl(v: &Value) -> Option<f64> {
@@ -142,7 +158,26 @@ pub fn parse_gpus(v: &Value) -> Option<Vec<GpuInfo>> {
     )
 }
 
-async fn fetch_gpu(url: &str) -> Option<Vec<GpuInfo>> {
+/// Temperature reader answer: {"sensors":[{"chip","label","celsius","max","crit"}]}.
+pub fn parse_temps(v: &Value) -> Option<Vec<TempInfo>> {
+    let arr = v["sensors"].as_array()?;
+    Some(
+        arr.iter()
+            .filter_map(|s| {
+                Some(TempInfo {
+                    chip: s["chip"].as_str().unwrap_or("").to_string(),
+                    label: s["label"].as_str().unwrap_or("").to_string(),
+                    celsius: dbl(&s["celsius"])?,
+                    max: dbl(&s["max"]),
+                    crit: dbl(&s["crit"]),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Plain http(s) GET with a 3 s timeout; the JSON body or None (failure just hides the block).
+async fn get_json(url: &str) -> Option<Value> {
     let parsed = reqwest::Url::parse(url.trim()).ok()?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return None;
@@ -152,8 +187,15 @@ async fn fetch_gpu(url: &str) -> Option<Vec<GpuInfo>> {
     if resp.status().as_u16() != 200 {
         return None;
     }
-    let v: Value = serde_json::from_str(&resp.text().await.ok()?).ok()?;
-    parse_gpus(&v)
+    serde_json::from_str(&resp.text().await.ok()?).ok()
+}
+
+async fn fetch_gpu(url: &str) -> Option<Vec<GpuInfo>> {
+    parse_gpus(&get_json(url).await?)
+}
+
+async fn fetch_temps(url: &str) -> Option<Vec<TempInfo>> {
+    parse_temps(&get_json(url).await?)
 }
 
 /// Fetches live data for the given row ids: "srv:<serverId>" or "<serverId>/<vmid>".
@@ -171,12 +213,23 @@ async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str) -> Option<LiveDat
         let node = snap.sections.iter().find(|s| s.id == sid)?.node.clone()?;
         let client = ProxmoxClient::new(server, server.token_secret.clone(), true).ok()?;
         let (p_status, p_storage) = (format!("/nodes/{node}/status"), format!("/nodes/{node}/storage"));
-        let (st, sg) = futures::join!(client.get(&p_status), client.get(&p_storage));
+        let temp_url = server.temp_reader_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+        let temp_fut = async {
+            match temp_url {
+                Some(u) => fetch_temps(u).await,
+                None => None,
+            }
+        };
+        let (st, sg, temps) = futures::join!(client.get(&p_status), client.get(&p_storage), temp_fut);
         return Some(LiveData {
             node: st.ok().as_ref().and_then(parse_node),
             storages: sg.ok().map(|v| parse_storages(&v)),
+            temps,
             ..Default::default()
         });
+    }
+    if let Some(rest) = id.strip_prefix("c:") {
+        return fetch_container(cfg, snap, rest).await;
     }
     let (sec, row) = snap.sections.iter().find_map(|s| s.rows.iter().find(|r| r.id == id).map(|r| (s, r)))?;
     if !row.running {
@@ -203,6 +256,18 @@ async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str) -> Option<LiveDat
         gpus,
         ..Default::default()
     })
+}
+
+/// `rest` = "<guestId>|<dockerHost>/<containerName>" (same key as the "went down" flags).
+async fn fetch_container(cfg: &AppConfig, snap: &Snapshot, rest: &str) -> Option<LiveData> {
+    let (guest, cid) = rest.split_once('|')?;
+    let row = snap.sections.iter().flat_map(|s| &s.rows).find(|r| r.id == guest)?;
+    let c = row.containers.iter().flatten().find(|c| c.id == cid)?;
+    if !c.running {
+        return Some(LiveData::default());
+    }
+    let host = cfg.docker_hosts.iter().find(|d| d.name == c.docker_host && d.attach_to == guest)?;
+    Some(LiveData { container: docker::fetch_stats(&host.url, &c.name).await, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -261,5 +326,19 @@ mod tests {
         assert_eq!(g[0].util, Some(13.0));
         assert_eq!(g[1].util, None);
         assert!(parse_gpus(&j(r#"{"nope":1}"#)).is_none());
+    }
+
+    #[test]
+    fn parses_temps() {
+        let t = parse_temps(&j(
+            r#"{"sensors":[{"chip":"k10temp","label":"Tctl","celsius":52.1,"max":null,"crit":95.0},
+                           {"chip":"nvme","label":"Composite","celsius":40,"max":84.8,"crit":89.8},
+                           {"chip":"bad","label":"x","celsius":null}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(t.len(), 2, "a sensor without a value is dropped");
+        assert_eq!((t[0].chip.as_str(), t[0].celsius, t[0].max, t[0].crit), ("k10temp", 52.1, None, Some(95.0)));
+        assert_eq!(parse_temps(&j(r#"{"sensors":[]}"#)).unwrap().len(), 0);
+        assert!(parse_temps(&j(r#"{"x":1}"#)).is_none());
     }
 }

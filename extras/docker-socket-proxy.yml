@@ -1,6 +1,7 @@
 # Read-only Docker reader for HomeLab Tray.
 #
-# Lets the app LIST your containers (name, state, published ports) and nothing else:
+# Lets the app LIST your containers (name, state, published ports) and read their live
+# stats (CPU, RAM, network, disk I/O, uptime) and nothing else:
 # it cannot start, stop, create or delete anything (POST=0 blocks every change).
 #
 # Deploy it on the machine / LXC that runs Docker:

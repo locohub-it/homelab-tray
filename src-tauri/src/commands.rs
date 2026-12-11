@@ -38,6 +38,7 @@ fn store_config(app: &AppHandle, cfg: &AppConfig) -> Result<(), String> {
     panel::update_tray(app);
     let _ = app.emit("config-changed", ());
     request_refresh(app, true);
+    app.state::<AppState>().alerts_wake.notify_one();
     Ok(())
 }
 
@@ -112,7 +113,7 @@ pub fn spawn_refresh_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             run_refresh(&app).await;
-            let secs = load_config(&app).refresh_seconds.max(300) as u64;
+            let secs = config::snap_refresh(load_config(&app).refresh_seconds) as u64;
             let st = app.state::<AppState>();
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
@@ -400,6 +401,11 @@ pub struct BackendLabels {
     pub notif_server_error: String,
     pub notif_gone: String,
     pub error_title: String,
+    pub notif_resource_title: String,
+    pub notif_resource_body: String,
+    pub metric_cpu: String,
+    pub metric_ram: String,
+    pub metric_disk: String,
 }
 
 /// The UI owns the translations: it pushes the tray menu and notification texts here.
@@ -418,6 +424,11 @@ pub fn set_labels(state: State<'_, AppState>, labels: BackendLabels) {
         notif_server_error: labels.notif_server_error,
         notif_gone: labels.notif_gone,
         error_title: labels.error_title,
+        notif_resource_title: labels.notif_resource_title,
+        notif_resource_body: labels.notif_resource_body,
+        metric_cpu: labels.metric_cpu,
+        metric_ram: labels.metric_ram,
+        metric_disk: labels.metric_disk,
     };
 }
 

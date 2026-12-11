@@ -46,3 +46,39 @@ export function gpuLine(g: { tempC: number | null; powerW: number | null; powerL
   }
   return parts.length ? parts.join(" · ") : null;
 }
+
+/** Short readable name for a sensor of the temperature reader ("k10temp/Tctl" -> "CPU"). */
+export function tempName(chip: string, label: string): string {
+  const c = chip.toLowerCase();
+  if (["k10temp", "coretemp", "zenpower", "cpu_thermal"].includes(c)) {
+    if (/^(tctl|tdie|package id \d+|cpu)$/i.test(label) || /^temp\d+$/i.test(label)) return "CPU";
+    const ccd = /^tccd(\d+)$/i.exec(label);
+    if (ccd) return `CCD ${ccd[1]}`;
+    return label;
+  }
+  if (c.startsWith("nvme")) return !label || /^composite$/i.test(label) ? "NVMe" : `NVMe ${label}`;
+  if (c === "acpitz") return "ACPI";
+  if (!label || /^temp\d+$/i.test(label)) return chip || "?";
+  return label.toLowerCase().includes(c) ? label : `${chip} ${label}`;
+}
+
+/** Display list: short names, per-core sensors hidden when a package temperature exists, duplicates numbered. */
+export function tempList(
+  temps: { chip: string; label: string; celsius: number; max: number | null; crit: number | null }[],
+): { name: string; celsius: number; level: "" | "warm" | "hot" }[] {
+  let rows = temps.map((x) => ({ ...x, name: tempName(x.chip, x.label) }));
+  if (rows.some((r) => r.name === "CPU")) rows = rows.filter((r) => !/^core \d+$/i.test(r.name));
+  const count: Record<string, number> = {};
+  for (const r of rows) count[r.name] = (count[r.name] ?? 0) + 1;
+  const seen: Record<string, number> = {};
+  return rows.map((r) => {
+    const name = count[r.name] > 1 ? `${r.name} ${(seen[r.name] = (seen[r.name] ?? 0) + 1)}` : r.name;
+    const level =
+      (r.crit != null && r.celsius >= r.crit) || (r.max != null && r.celsius >= r.max)
+        ? "hot"
+        : r.crit != null && r.celsius >= r.crit * 0.85
+          ? "warm"
+          : "";
+    return { name, celsius: r.celsius, level };
+  });
+}

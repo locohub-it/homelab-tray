@@ -6,6 +6,8 @@ export interface ServerConfig {
   fingerprint: string;
   tokenSecret?: string | null;
   sshUser?: string | null;
+  /** optional temperature reader (extras/temp-reader) on the Proxmox host */
+  tempReaderUrl?: string | null;
   /** Set by the backend: a secret is stored (the secret itself never reaches the UI). */
   hasSecret?: boolean;
 }
@@ -16,12 +18,23 @@ export interface DockerHostConfig {
   attachTo: string;
 }
 
+export interface ResourceAlerts {
+  enabled: boolean;
+  cpu: number;
+  ram: number;
+  disk: number;
+  minutes: number;
+}
+
 export interface AppConfig {
   servers: ServerConfig[];
   dockerHosts: DockerHostConfig[];
   urlOverrides: Record<string, string>;
   ipOverrides: Record<string, string>;
   refreshSeconds: number;
+  resourceAlerts: ResourceAlerts;
+  /** logical size of the Settings window (set by the backend when the user resizes it) */
+  settingsSize?: { w: number; h: number } | null;
   names: Record<string, string>;
   icons: Record<string, string>;
   textScale: number;
@@ -115,12 +128,35 @@ export interface GpuInfo {
   powerLimitW: number | null;
 }
 
+export interface ContainerStats {
+  /** like `docker stats`: 100 = one full core */
+  cpuPct: number;
+  cpus: number;
+  memUsed: number;
+  memLimit: number;
+  netRx: number | null;
+  netTx: number | null;
+  blkRead: number | null;
+  blkWrite: number | null;
+  uptime: number | null;
+}
+
+export interface TempInfo {
+  chip: string;
+  label: string;
+  celsius: number;
+  max: number | null;
+  crit: number | null;
+}
+
 export interface LiveData {
   guest: GuestStats | null;
   node: NodeStats | null;
   storages: StorageStat[] | null;
   gpuConfigured: boolean;
   gpus: GpuInfo[] | null;
+  container: ContainerStats | null;
+  temps: TempInfo[] | null;
 }
 
 export interface TerminalInfo {

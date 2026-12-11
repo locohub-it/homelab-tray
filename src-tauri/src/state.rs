@@ -33,6 +33,13 @@ pub struct Labels {
     pub notif_gone: String,
     /// title of error notifications ("SSH")
     pub error_title: String,
+    /// "{name}: {metric} at {value}%"
+    pub notif_resource_title: String,
+    /// "Server: {server} · above {limit}% for {minutes} min"
+    pub notif_resource_body: String,
+    pub metric_cpu: String,
+    pub metric_ram: String,
+    pub metric_disk: String,
 }
 
 impl Default for Labels {
@@ -44,6 +51,11 @@ impl Default for Labels {
             notif_server_error: "Server: {server} — {error}".into(),
             notif_gone: "No longer in the list".into(),
             error_title: "HomeLab Tray".into(),
+            notif_resource_title: "{name}: {metric} at {value}%".into(),
+            notif_resource_body: "Server: {server} · above {limit}% for {minutes} min".into(),
+            metric_cpu: "CPU".into(),
+            metric_ram: "RAM".into(),
+            metric_disk: "Disk".into(),
         }
     }
 }
@@ -54,6 +66,10 @@ pub struct AppState {
     pub probe_cache: Mutex<ProbeCache>,
     /// Wakes the background refresh loop.
     pub wake: Notify,
+    /// Wakes the resource alerts loop (settings saved).
+    pub alerts_wake: Notify,
+    /// Generation counter for the debounced "save Settings window size".
+    pub settings_size_gen: AtomicU64,
     pub pinned: AtomicBool,
     pub panel_visible: AtomicBool,
     pub last_refresh: Mutex<Option<Instant>>,

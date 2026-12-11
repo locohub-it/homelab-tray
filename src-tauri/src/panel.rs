@@ -18,6 +18,8 @@ pub const PANEL: &str = "panel";
 pub const SETTINGS: &str = "settings";
 pub const CUSTOMIZE: &str = "customize";
 pub const PANEL_BASE_WIDTH: f64 = 340.0;
+const SETTINGS_DEFAULT: (f64, f64) = (780.0, 640.0);
+const SETTINGS_MIN: (f64, f64) = (640.0, 520.0);
 
 pub fn create_panel(app: &AppHandle, scale: f64) -> tauri::Result<()> {
     let win = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html".into()))
@@ -237,15 +239,52 @@ pub fn open_settings(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
+    let (w0, h0) = match load_config(app).settings_size {
+        Some(s) if s.w.is_finite() && s.h.is_finite() => (s.w.clamp(SETTINGS_MIN.0, 3000.0), s.h.clamp(SETTINGS_MIN.1, 3000.0)),
+        _ => SETTINGS_DEFAULT,
+    };
     let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
         .title("Settings")
-        .inner_size(600.0, 680.0)
-        .min_inner_size(520.0, 480.0)
+        .inner_size(w0, h0)
+        .min_inner_size(SETTINGS_MIN.0, SETTINGS_MIN.1)
         .center()
         .build();
     if let Ok(w) = built {
+        let handle = app.clone();
+        w.on_window_event(move |e| {
+            if let WindowEvent::Resized(_) = e {
+                save_settings_size_later(&handle);
+            }
+        });
         let _ = w.set_focus();
     }
+}
+
+/// Remembers the size the user gave the Settings window (logical pixels), once the resize has settled.
+fn save_settings_size_later(app: &AppHandle) {
+    let gen = app.state::<AppState>().settings_size_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        if app.state::<AppState>().settings_size_gen.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let Some(w) = app.get_webview_window(SETTINGS) else { return };
+        if w.is_minimized().unwrap_or(false) || w.is_maximized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
+            return;
+        }
+        let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
+        let (lw, lh) = (size.width as f64 / scale, size.height as f64 / scale);
+        if lw < SETTINGS_MIN.0 - 1.0 || lh < SETTINGS_MIN.1 - 1.0 {
+            return;
+        }
+        let mut cfg = load_config(&app);
+        let new = config::WinSize { w: lw.round(), h: lh.round() };
+        if cfg.settings_size != Some(new) {
+            cfg.settings_size = Some(new);
+            let _ = config::save_to(&crate::commands::config_path(&app), &cfg);
+        }
+    });
 }
 
 /// Opens (or reuses) the Customize window for a row.

@@ -31,6 +31,9 @@ pub struct ServerConfig {
     /// Empty or missing = "root".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_user: Option<String>,
+    /// Optional temperature reader (extras/temp-reader) running on the Proxmox host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_reader_url: Option<String>,
     /// Only used between backend and UI ("a secret is stored"); never written to disk.
     #[serde(default, skip_serializing_if = "is_false")]
     pub has_secret: bool,
@@ -53,6 +56,55 @@ pub struct DockerHostConfig {
 pub struct PinPoint {
     pub x: f64,
     pub y: f64,
+}
+
+/// Size of the Settings window (logical pixels), remembered when the user resizes it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct WinSize {
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Allowed refresh intervals in seconds: 1 min, 5 min, 15 min, 30 min, 1 h.
+pub const REFRESH_CHOICES: [u32; 5] = [60, 300, 900, 1800, 3600];
+
+/// Below 60 s (e.g. the old ProxmoxBar default of 30) -> 30 minutes; otherwise the nearest allowed value.
+pub fn snap_refresh(v: u32) -> u32 {
+    if v < 60 {
+        return 1800;
+    }
+    *REFRESH_CHOICES.iter().min_by_key(|c| c.abs_diff(v)).unwrap_or(&1800)
+}
+
+/// "Something uses too many resources for too long" warnings (read-only, see `alerts.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ResourceAlerts {
+    pub enabled: bool,
+    pub cpu: u8,
+    pub ram: u8,
+    pub disk: u8,
+    pub minutes: u32,
+}
+
+impl Default for ResourceAlerts {
+    fn default() -> Self {
+        Self { enabled: false, cpu: 90, ram: 90, disk: 90, minutes: 10 }
+    }
+}
+
+impl ResourceAlerts {
+    /// Percentages 50..=99, minutes one of 5, 10, 15, 30.
+    pub fn clamped(&self) -> ResourceAlerts {
+        let minutes = [5u32, 10, 15, 30].into_iter().min_by_key(|m| m.abs_diff(self.minutes)).unwrap_or(10);
+        ResourceAlerts {
+            enabled: self.enabled,
+            cpu: self.cpu.clamp(50, 99),
+            ram: self.ram.clamp(50, 99),
+            disk: self.disk.clamp(50, 99),
+            minutes,
+        }
+    }
 }
 
 fn d_refresh() -> u32 {
@@ -84,6 +136,11 @@ pub struct AppConfig {
     pub ip_overrides: HashMap<String, String>,
     #[serde(default = "d_refresh")]
     pub refresh_seconds: u32,
+    #[serde(default)]
+    pub resource_alerts: ResourceAlerts,
+    /// Size of the Settings window the user chose. Not carried over by an import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_size: Option<WinSize>,
     #[serde(default)]
     pub names: HashMap<String, String>,
     /// Values are Lucide icon names (kebab-case), e.g. "hard-drive".
@@ -148,18 +205,21 @@ impl AppConfig {
             if s.ssh_user.as_deref().map_or(false, |u| u.trim().is_empty()) {
                 s.ssh_user = None;
             }
+            s.temp_reader_url = s.temp_reader_url.take().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
         }
     }
 
-    /// Applies what the Settings window owns (servers, Docker readers, notifications, terminal,
-    /// language, text size, tray icon) on top of the stored config. Everything else (names, icons,
-    /// overrides, GPU readers, pin state and position) keeps the stored value, so a Settings window
+    /// Applies what the Settings window owns (servers, Docker readers, notifications, resource alerts,
+    /// refresh interval, terminal, language, text size, tray icon) on top of the stored config. Everything else (names, icons,
+    /// overrides, GPU readers, pin state and position, Settings window size) keeps the stored value, so a Settings window
     /// that was open for a long time cannot overwrite changes made in the panel meanwhile.
     pub fn apply_settings(&self, incoming: &AppConfig) -> AppConfig {
         let mut c = self.clone();
         c.servers = incoming.servers.clone();
         c.docker_hosts = incoming.docker_hosts.clone();
         c.notifications = incoming.notifications;
+        c.resource_alerts = incoming.resource_alerts.clamped();
+        c.refresh_seconds = snap_refresh(incoming.refresh_seconds);
         c.terminal_app = incoming.terminal_app.clone();
         c.language = incoming.language.clone();
         c.text_scale = incoming.text_scale.clamp(0.8, 1.8);
@@ -204,10 +264,9 @@ pub fn parse_config_ex(text: &str) -> Result<(AppConfig, bool), String> {
         }
     }
     let mut cfg: AppConfig = serde_json::from_value(v).map_err(|e| e.to_string())?;
-    // Old default of 30 s is migrated to 30 minutes.
-    if cfg.refresh_seconds < 300 {
-        cfg.refresh_seconds = 1800;
-    }
+    // Old default of 30 s becomes 30 minutes; anything else snaps to an allowed choice.
+    cfg.refresh_seconds = snap_refresh(cfg.refresh_seconds);
+    cfg.resource_alerts = cfg.resource_alerts.clamped();
     cfg.text_scale = cfg.text_scale.clamp(0.8, 1.8);
     if !["rack", "stack", "drive"].contains(&cfg.menu_bar_icon.as_str()) {
         cfg.menu_bar_icon = iconmap::map_menu_icon(&cfg.menu_bar_icon).into();
@@ -305,11 +364,12 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 // ---- import ------------------------------------------------------------------------------------
 
 /// Parses a config file in either format (HomeLab Tray or the old ProxmoxBar one, detected by
-/// its content: SF Symbol names are converted) for an import. The pinned position of another
-/// computer / app is dropped. Token secrets in the file are kept.
+/// its content: SF Symbol names are converted) for an import. The pinned position and the Settings
+/// window size of another computer / app are dropped. Token secrets in the file are kept.
 pub fn import_config(text: &str) -> Result<AppConfig, String> {
     let mut cfg = parse_config(text)?;
     cfg.pinned_origin = None;
+    cfg.settings_size = None;
     cfg.extra.remove("pinnedOrigin");
     Ok(cfg)
 }
@@ -404,6 +464,53 @@ mod tests {
         assert!(merged.pinned);
         assert_eq!(merged.language, "it");
         assert_eq!(merged.servers[0].token_secret.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn refresh_interval_snaps_to_allowed_values() {
+        for (input, want) in [(0, 1800), (30, 1800), (59, 1800), (60, 60), (100, 60), (200, 300), (300, 300), (600, 300), (601, 900),
+            (900, 900), (1000, 900), (1800, 1800), (2500, 1800), (2800, 3600), (3600, 3600), (86400, 3600)] {
+            assert_eq!(snap_refresh(input), want, "input {input}");
+        }
+        let c = parse_config(r#"{"refreshSeconds": 900}"#).unwrap();
+        assert_eq!(c.refresh_seconds, 900);
+        // a Settings save snaps and applies the interval
+        let stored = parse_config("{}").unwrap();
+        let mut ui = stored.clone();
+        ui.refresh_seconds = 3500;
+        assert_eq!(stored.apply_settings(&ui).refresh_seconds, 3600);
+    }
+
+    #[test]
+    fn resource_alerts_defaults_clamp_and_save() {
+        let c = parse_config("{}").unwrap();
+        assert_eq!(c.resource_alerts, ResourceAlerts { enabled: false, cpu: 90, ram: 90, disk: 90, minutes: 10 });
+        let c = parse_config(r#"{"resourceAlerts":{"enabled":true,"cpu":10,"ram":120,"minutes":7}}"#).unwrap();
+        assert!(c.resource_alerts.enabled);
+        assert_eq!((c.resource_alerts.cpu, c.resource_alerts.ram, c.resource_alerts.disk), (50, 99, 90));
+        assert_eq!(c.resource_alerts.minutes, 5);
+        let mut ui = c.clone();
+        ui.resource_alerts.cpu = 75;
+        assert_eq!(c.apply_settings(&ui).resource_alerts.cpu, 75);
+    }
+
+    #[test]
+    fn settings_size_and_temp_reader_round_trip() {
+        let mut stored = parse_config(
+            r#"{"settingsSize":{"w":900.0,"h":700.0},"servers":[{"id":"a","tempReaderUrl":"http://10.0.0.2:9402/temps"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(stored.settings_size, Some(WinSize { w: 900.0, h: 700.0 }));
+        assert_eq!(stored.servers[0].temp_reader_url.as_deref(), Some("http://10.0.0.2:9402/temps"));
+        // the Settings window cannot overwrite the size
+        let mut ui = stored.clone();
+        ui.settings_size = None;
+        assert_eq!(stored.apply_settings(&ui).settings_size, Some(WinSize { w: 900.0, h: 700.0 }));
+        // an import drops it
+        let json = export_json(&stored).unwrap();
+        assert!(import_config(&json).unwrap().settings_size.is_none());
+        stored.settings_size = None;
+        assert!(!export_json(&stored).unwrap().contains("settingsSize"));
     }
 
     #[test]
