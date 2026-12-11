@@ -119,6 +119,8 @@ pub fn parse_storages(d: &Value) -> Vec<StorageStat> {
         let avail = dbl(&i["avail"]).unwrap_or((total - used).max(0.0));
         out.push(StorageStat { name: name.to_string(), used, total, avail });
     }
+    // Proxmox returns storages in no fixed order: sort so rows don't swap on refresh.
+    out.sort_by_key(|s| s.name.to_lowercase());
     out
 }
 
@@ -223,6 +225,15 @@ mod tests {
         let stopped = parse_guest(&j(r#"{"status":"stopped","cpus":1}"#)).unwrap();
         assert!(!stopped.running);
         assert!(parse_guest(&j("[]")).is_none());
+    }
+
+    #[test]
+    fn storages_sorted_by_name() {
+        let st = parse_storages(&j(
+            r#"[{"storage":"winshare","active":1,"total":100,"used":10},
+                {"storage":"local","active":1,"total":100,"used":10}]"#,
+        ));
+        assert_eq!(st.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["local", "winshare"]);
     }
 
     #[test]

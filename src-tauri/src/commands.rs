@@ -346,8 +346,10 @@ pub fn open_config_file(app: AppHandle) -> Result<(), String> {
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+// async on purpose: a sync command runs on the main thread, and building a
+// webview window there deadlocks on Windows (WebView2) -> blank, frozen window.
 #[tauri::command]
-pub fn open_settings(app: AppHandle) {
+pub async fn open_settings(app: AppHandle) {
     panel::open_settings(&app);
 }
 
