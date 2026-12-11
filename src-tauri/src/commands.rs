@@ -310,6 +310,12 @@ pub async fn test_connection(app: AppHandle, server: ServerConfig) -> Result<usi
     client.check().await.map_err(|e| e.code())
 }
 
+/// Expert mode: may this token start / stop guests and reboot / shut down the node? (read-only check)
+#[tauri::command]
+pub async fn check_power_permissions(app: AppHandle, server_id: String) -> Result<crate::power::PowerPerms, String> {
+    crate::power::check_permissions(&app, &server_id).await
+}
+
 // ---- SSH / terminals ---------------------------------------------------------------------------
 
 /// Installed terminals of this OS.

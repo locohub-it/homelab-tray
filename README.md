@@ -80,6 +80,26 @@ curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras
 
 Put that URL in **Settings > Servers > Temperature reader URL** (the **How to install** button next to it shows the command). Expanding the server then lists the temperatures; a value turns orange near the sensor's critical limit and red above its maximum. Like the other readers it has no authentication: keep it on a trusted network.
 
+## Expert mode (optional power commands)
+
+By default the app only reads. **Settings > Expert > Enable expert mode** adds, on the right-click menu:
+
+- on a VM / LXC: **Start** (stopped) or **Shut down**, **Reboot**, **Force stop** (running);
+- on a server header (if enabled): **Reboot server…** and **Shut down server…** (a server that is shut down cannot be turned on again from the app).
+
+You choose which of the two groups is active. Every command asks for confirmation first, and a guest or server you stop this way does not trigger a "went down" notification.
+
+The read-only token cannot do this, so you must grant it extra rights. Run in the Proxmox shell (use your own token ID if it differs):
+
+```sh
+pveum role add HomeLabTrayPower --privs "VM.PowerMgmt Sys.PowerMgmt"
+pveum acl modify / --tokens 'root@pam!homelabtray' --roles HomeLabTrayPower
+```
+
+The role only allows turning things on, off and rebooting: not creating, deleting or changing machines. For VMs and containers only, create the role with just `VM.PowerMgmt`. **Settings > Expert > Permissions** shows what each token is allowed to do (checked when you open the tab) and has a **How to enable** button with these commands.
+
+To revoke: `pveum acl delete / --tokens 'root@pam!homelabtray' --roles HomeLabTrayPower`, or just switch expert mode off.
+
 ## Refresh interval and resource alerts
 
 **Settings > General > Updates** sets how often the list (and the check for stopped guests) is refreshed: 1, 5, 15, 30 minutes or 1 hour (default 30 minutes).

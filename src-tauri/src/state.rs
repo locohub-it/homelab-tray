@@ -85,6 +85,8 @@ pub struct AppState {
     pub labels: Mutex<Labels>,
     /// Menu item id -> action of the context menu currently shown.
     pub ctx_actions: Mutex<HashMap<String, CtxAction>>,
+    /// Expert mode texts sent with the context menu that is currently shown.
+    pub ctx_power_texts: Mutex<HashMap<String, String>>,
     /// While a native context menu is open the panel must not hide when it loses focus.
     pub ctx_until: Mutex<Option<Instant>>,
     pub customize_target: Mutex<Option<CustomizeTarget>>,

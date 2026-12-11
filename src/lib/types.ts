@@ -26,6 +26,17 @@ export interface ResourceAlerts {
   minutes: number;
 }
 
+export interface ExpertConfig {
+  enabled: boolean;
+  guestPower: boolean;
+  nodePower: boolean;
+}
+
+export interface PowerPerms {
+  guest: boolean;
+  node: boolean;
+}
+
 export interface AppConfig {
   servers: ServerConfig[];
   dockerHosts: DockerHostConfig[];
@@ -33,6 +44,7 @@ export interface AppConfig {
   ipOverrides: Record<string, string>;
   refreshSeconds: number;
   resourceAlerts: ResourceAlerts;
+  expert: ExpertConfig;
   /** logical size of the Settings window (set by the backend when the user resizes it) */
   settingsSize?: { w: number; h: number } | null;
   names: Record<string, string>;

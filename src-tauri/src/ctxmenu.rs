@@ -5,6 +5,7 @@
 use crate::commands;
 use crate::config::AppConfig;
 use crate::panel;
+use crate::power::{self, PowerAction, PowerCall};
 use crate::proxmox::{host_with_port, GuestKind};
 use crate::refresh::Snapshot;
 use crate::ssh;
@@ -34,6 +35,8 @@ pub enum CtxAction {
     CopyText(String),
     Ssh(Job),
     Customize(CustomizeTarget),
+    /// expert mode: asks for confirmation, then sends the command
+    Power(PowerCall),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +46,7 @@ pub enum Label {
     CopyIp,
     Ssh,
     Customize,
+    Power(PowerAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +57,15 @@ pub enum Entry {
 
 fn item(label: Label, action: CtxAction) -> Entry {
     Entry::Item { label, enabled: true, action: Some(action) }
+}
+
+fn display_name(cfg: &AppConfig, key: &str, original: &str) -> String {
+    let n = cfg.names.get(key).map(|s| s.trim()).unwrap_or("");
+    if n.is_empty() { original.to_string() } else { n.to_string() }
+}
+
+fn power_item(action: PowerAction, call: PowerCall) -> Entry {
+    item(Label::Power(action), CtxAction::Power(call))
 }
 
 /// The menu for a row. `kind`: "guest" (id = "<serverId>/<vmid>"), "server" (id = server id),
@@ -79,6 +92,22 @@ pub fn entries(snap: &Snapshot, cfg: &AppConfig, kind: &str, id: &str, parent: O
                 }
             }
             out.push(Entry::Separator);
+            if cfg.expert.guest_actions() {
+                let call = |action| PowerCall {
+                    server_id: sec.id.clone(),
+                    node: row.node.clone(),
+                    guest: Some((row.kind, row.vmid)),
+                    action,
+                    name: display_name(cfg, &row.id, &row.name),
+                    running_guests: 0,
+                };
+                let actions: &[PowerAction] =
+                    if row.running { &[PowerAction::Shutdown, PowerAction::Reboot, PowerAction::Stop] } else { &[PowerAction::Start] };
+                for a in actions {
+                    out.push(power_item(*a, call(*a)));
+                }
+                out.push(Entry::Separator);
+            }
             out.push(item(
                 Label::Customize,
                 CtxAction::Customize(CustomizeTarget { key: row.id.clone(), original: row.name.clone(), kind: "guest".into() }),
@@ -91,6 +120,22 @@ pub fn entries(snap: &Snapshot, cfg: &AppConfig, kind: &str, id: &str, parent: O
                 if let Some(argv) = ssh::server_argv(&s.ssh_user_or_root(), &s.host) {
                     out.push(item(Label::Ssh, CtxAction::Ssh(Job::Command(argv))));
                 }
+                out.push(Entry::Separator);
+            }
+            // Only for a single-node section: in a cluster we can't be sure which node the
+            // header stands for, and shutting down the wrong one is not acceptable.
+            let single_node = sec.node.as_ref().filter(|n| sec.rows.iter().all(|r| &r.node == *n));
+            if let (true, Some(node)) = (cfg.expert.node_actions(), single_node) {
+                let call = |action| PowerCall {
+                    server_id: sec.id.clone(),
+                    node: node.clone(),
+                    guest: None,
+                    action,
+                    name: display_name(cfg, &sec.id, &sec.name),
+                    running_guests: sec.rows.iter().filter(|r| r.running && &r.node == node).count(),
+                };
+                out.push(power_item(PowerAction::NodeReboot, call(PowerAction::NodeReboot)));
+                out.push(power_item(PowerAction::NodeShutdown, call(PowerAction::NodeShutdown)));
                 out.push(Entry::Separator);
             }
             out.push(item(
@@ -140,6 +185,9 @@ pub struct MenuLabels {
     pub copy_ip: String,
     pub ssh: String,
     pub customize: String,
+    /// Expert mode texts: "<action>.menu" / ".title" / ".body" / ".doing" and the shared ones (see `power::texts`).
+    #[serde(default)]
+    pub power: std::collections::HashMap<String, String>,
 }
 
 fn label_text(l: &Label, t: &MenuLabels) -> String {
@@ -149,6 +197,7 @@ fn label_text(l: &Label, t: &MenuLabels) -> String {
         Label::CopyIp => t.copy_ip.clone(),
         Label::Ssh => t.ssh.clone(),
         Label::Customize => t.customize.clone(),
+        Label::Power(a) => t.power.get(&format!("{}.menu", a.text_key())).cloned().unwrap_or_else(|| a.text_key().to_string()),
     }
 }
 
@@ -181,6 +230,7 @@ pub fn show(app: &AppHandle, kind: &str, id: &str, parent: Option<&str>, labels:
         }
     }
     *st.ctx_actions.lock().unwrap() = actions;
+    *st.ctx_power_texts.lock().unwrap() = labels.power.clone();
     let window = app.get_webview_window(panel::PANEL).ok_or("panel window missing")?;
     *st.ctx_until.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(20));
     let res = menu.popup(window.as_ref().window().clone()).map_err(|e| e.to_string());
@@ -213,6 +263,11 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         CtxAction::Customize(target) => {
             panel::hide_unless_pinned(app);
             panel::open_customize(app, target);
+        }
+        CtxAction::Power(call) => {
+            // Native confirmation dialog (non-blocking); the command is sent only after "yes".
+            let texts = st.ctx_power_texts.lock().unwrap().clone();
+            power::confirm_and_run(app, call, texts);
         }
     }
 }
@@ -253,6 +308,13 @@ mod tests {
             }),
             docker_error: None,
         }
+    }
+
+    fn expert_cfg(guest: bool, node: bool, enabled: bool) -> AppConfig {
+        let mut c = cfg();
+        c.expert = crate::config::ExpertConfig { enabled, guest_power: guest, node_power: node };
+        c.names.insert("s1/101".into(), "Jellyfin".into());
+        c
     }
 
     fn snap(rows: Vec<GuestRow>) -> Snapshot {
@@ -316,5 +378,66 @@ mod tests {
         let vm = snap(vec![guest("s1/101", GuestKind::Vm, true, None, true)]);
         let e = entries(&vm, &cfg(), "container", "dk/app", Some("s1/101"));
         assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:80\")", "-", "Customize"]);
+    }
+
+    #[test]
+    fn expert_off_has_no_power_items() {
+        let s = snap(vec![guest("s1/101", GuestKind::Lxc, false, Some("10.0.0.9"), false)]);
+        for c in [expert_cfg(true, true, false), cfg()] {
+            assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)), ["Open(\"http://10.0.0.9:8080\")", "OpenProxmox", "CopyIp", "Ssh", "-", "Customize"]);
+            assert_eq!(labels(&entries(&s, &c, "server", "s1", None)), ["OpenProxmox", "Ssh", "-", "Customize"]);
+        }
+        // master on, both features off
+        let c = expert_cfg(false, false, true);
+        assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)).len(), 6);
+        assert_eq!(labels(&entries(&s, &c, "server", "s1", None)).len(), 4);
+    }
+
+    #[test]
+    fn guest_power_items_follow_status() {
+        let mut g = guest("s1/101", GuestKind::Lxc, true, None, false);
+        let c = expert_cfg(true, false, true);
+        let e = entries(&snap(vec![g.clone()]), &c, "guest", "s1/101", None);
+        assert_eq!(
+            labels(&e),
+            ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Shutdown)", "Power(Reboot)", "Power(Stop)", "-", "Customize"]
+        );
+        match &e[5] {
+            Entry::Item { action: Some(CtxAction::Power(p)), .. } => {
+                assert_eq!(p.name, "Jellyfin");
+                assert_eq!(p.request().0, "/nodes/pve/lxc/101/status/reboot");
+            }
+            _ => panic!(),
+        }
+        g.running = false;
+        let e = entries(&snap(vec![g]), &c, "guest", "s1/101", None);
+        assert_eq!(labels(&e), ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Start)", "-", "Customize"]);
+        // guest power off, node power on: guests get nothing
+        let e = entries(&snap(vec![guest("s1/101", GuestKind::Lxc, true, None, false)]), &expert_cfg(false, true, true), "guest", "s1/101", None);
+        assert!(!labels(&e).iter().any(|l| l.starts_with("Power")));
+    }
+
+    #[test]
+    fn server_power_items_and_docker_has_none() {
+        let mut stopped = guest("s1/102", GuestKind::Vm, true, None, false);
+        stopped.running = false;
+        let s = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, false), stopped]);
+        let c = expert_cfg(true, true, true);
+        let e = entries(&s, &c, "server", "s1", None);
+        assert_eq!(labels(&e), ["OpenProxmox", "Ssh", "-", "Power(NodeReboot)", "Power(NodeShutdown)", "-", "Customize"]);
+        match &e[4] {
+            Entry::Item { action: Some(CtxAction::Power(p)), .. } => {
+                assert_eq!(p.running_guests, 1);
+                assert_eq!(p.request(), ("/nodes/pve/status".to_string(), vec![("command", "shutdown")]));
+                assert_eq!(p.name, "S");
+            }
+            _ => panic!(),
+        }
+        // node power off: no server items even with guest power on
+        assert_eq!(labels(&entries(&s, &expert_cfg(true, false, true), "server", "s1", None)).len(), 4);
+        // Docker rows never get power actions
+        let lxc = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, true)]);
+        let e = entries(&lxc, &c, "container", "dk/app", Some("s1/101"));
+        assert!(!labels(&e).iter().any(|l| l.starts_with("Power")));
     }
 }

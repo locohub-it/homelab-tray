@@ -7,6 +7,7 @@ mod detect;
 mod docker;
 mod iconmap;
 mod panel;
+mod power;
 mod probe;
 mod proxmox;
 mod refresh;
@@ -56,6 +57,7 @@ pub fn run() {
             commands::quit_app,
             commands::resize_panel,
             commands::set_labels,
+            commands::check_power_permissions,
         ])
         .setup(|app| {
             // No dock icon on macOS: tray-only app.

@@ -107,6 +107,32 @@ impl ResourceAlerts {
     }
 }
 
+/// Opt-in "Expert mode": power commands (start / shut down / reboot) on top of the read-only app.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExpertConfig {
+    pub enabled: bool,
+    /// start / shut down / reboot / force stop of VMs and containers
+    pub guest_power: bool,
+    /// reboot / shut down of the Proxmox server itself
+    pub node_power: bool,
+}
+
+impl Default for ExpertConfig {
+    fn default() -> Self {
+        Self { enabled: false, guest_power: true, node_power: false }
+    }
+}
+
+impl ExpertConfig {
+    pub fn guest_actions(&self) -> bool {
+        self.enabled && self.guest_power
+    }
+    pub fn node_actions(&self) -> bool {
+        self.enabled && self.node_power
+    }
+}
+
 fn d_refresh() -> u32 {
     1800
 }
@@ -138,6 +164,8 @@ pub struct AppConfig {
     pub refresh_seconds: u32,
     #[serde(default)]
     pub resource_alerts: ResourceAlerts,
+    #[serde(default)]
+    pub expert: ExpertConfig,
     /// Size of the Settings window the user chose. Not carried over by an import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_size: Option<WinSize>,
@@ -209,7 +237,7 @@ impl AppConfig {
         }
     }
 
-    /// Applies what the Settings window owns (servers, Docker readers, notifications, resource alerts,
+    /// Applies what the Settings window owns (servers, Docker readers, notifications, resource alerts, expert mode,
     /// refresh interval, terminal, language, text size, tray icon) on top of the stored config. Everything else (names, icons,
     /// overrides, GPU readers, pin state and position, Settings window size) keeps the stored value, so a Settings window
     /// that was open for a long time cannot overwrite changes made in the panel meanwhile.
@@ -219,6 +247,7 @@ impl AppConfig {
         c.docker_hosts = incoming.docker_hosts.clone();
         c.notifications = incoming.notifications;
         c.resource_alerts = incoming.resource_alerts.clamped();
+        c.expert = incoming.expert.clone();
         c.refresh_seconds = snap_refresh(incoming.refresh_seconds);
         c.terminal_app = incoming.terminal_app.clone();
         c.language = incoming.language.clone();
@@ -565,5 +594,21 @@ mod tests {
         })
         .unwrap();
         assert!(!json.contains("hasSecret"));
+    }
+
+    #[test]
+    fn expert_defaults_save_and_export() {
+        let c = parse_config("{}").unwrap();
+        assert_eq!(c.expert, ExpertConfig { enabled: false, guest_power: true, node_power: false });
+        assert!(!c.expert.guest_actions() && !c.expert.node_actions());
+        let c = parse_config(r#"{"expert":{"enabled":true,"nodePower":true}}"#).unwrap();
+        assert!(c.expert.guest_actions() && c.expert.node_actions());
+        let mut ui = c.clone();
+        ui.expert = ExpertConfig { enabled: true, guest_power: false, node_power: false };
+        let saved = c.apply_settings(&ui);
+        assert!(!saved.expert.guest_actions() && !saved.expert.node_actions());
+        let json = export_json(&saved).unwrap();
+        assert!(json.contains("\"guestPower\": false"));
+        assert_eq!(import_config(&json).unwrap().expert, saved.expert);
     }
 }

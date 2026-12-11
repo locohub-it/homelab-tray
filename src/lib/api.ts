@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, CustomizeTarget, LiveData, ServerConfig, Snapshot, TerminalInfo } from "./types";
+import type { AppConfig, CustomizeTarget, LiveData, PowerPerms, ServerConfig, Snapshot, TerminalInfo } from "./types";
 
 export interface MenuLabels {
   open: string;
@@ -7,6 +7,8 @@ export interface MenuLabels {
   copyIp: string;
   ssh: string;
   customize: string;
+  /** expert mode texts ("<action>.menu" / ".title" / ".body" / ".doing" + shared ones) */
+  power: Record<string, string>;
 }
 
 export interface BackendLabels {
@@ -48,6 +50,7 @@ export const api = {
   setLabels: (labels: BackendLabels) => invoke<void>("set_labels", { labels }),
   showContextMenu: (kind: "guest" | "server" | "container", id: string, parent: string | null, labels: MenuLabels) =>
     invoke<void>("show_context_menu", { kind, id, parent, labels }),
+  checkPowerPermissions: (serverId: string) => invoke<PowerPerms>("check_power_permissions", { serverId }),
   listTerminals: () => invoke<TerminalInfo[]>("list_terminals"),
   setupSshKey: (host: string, user: string | null | undefined) => invoke<void>("setup_ssh_key", { host, user }),
   getCustomizeTarget: () => invoke<CustomizeTarget | null>("get_customize_target"),

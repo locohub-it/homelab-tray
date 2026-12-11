@@ -98,6 +98,22 @@
     }
   }
 
+  /** Texts of the expert mode commands (only used when the backend adds those menu items). */
+  function powerTexts(): Record<string, string> {
+    const out: Record<string, string> = {
+      "guests.one": t("power.guests.one"),
+      "guests.many": t("power.guests.many", { count: "{count}" }),
+      cancel: t("power.cancel"),
+      forbidden: t("power.forbidden", { action: "{action}" }),
+      failed: t("power.failed", { action: "{action}", error: "{error}" }),
+      errorTitle: t("app.name"),
+    };
+    for (const a of ["start", "shutdown", "reboot", "stop", "nodeReboot", "nodeShutdown"]) {
+      for (const part of ["menu", "title", "body", "doing"]) out[`${a}.${part}`] = t(`power.${a}.${part}`, { name: "{name}" });
+    }
+    return out;
+  }
+
   // ---- right click: native menu built by the backend, texts translated here
   function ctx(e: MouseEvent, kind: "guest" | "server" | "container", id: string, parent: string | null = null) {
     e.preventDefault();
@@ -109,6 +125,7 @@
         copyIp: t("ctx.copyIp"),
         ssh: t("ctx.ssh"),
         customize: t("ctx.customize"),
+        power: powerTexts(),
       })
       .catch(() => {});
   }

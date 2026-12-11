@@ -147,6 +147,11 @@ button { font: inherit; color: inherit; }
 .actions { display: flex; align-items: center; gap: 0.6em; flex-wrap: wrap; }
 .box { border: 1px solid var(--border); border-radius: 10px; padding: 0.8em; margin: 0; display: flex; flex-direction: column; gap: 0.5em; min-width: 0; }
 .settings .box { padding: 1em 1.2em 1.1em; gap: 0.8em; }
+.box:disabled { opacity: 0.5; }
+.perm { display: flex; align-items: center; gap: 0.8em; flex-wrap: wrap; }
+.perm .grow { flex: 1; min-width: 8em; }
+.perm .ok { color: var(--green); }
+.perm .no { color: var(--muted); }
 .box legend { padding: 0 0.4em; font-weight: 600; }
 .trust { margin-left: 7.6em; padding: 0.6em; border-radius: 8px; background: var(--card); display: flex; flex-direction: column; gap: 0.4em; }
 .settings .trust { margin-left: 13.8em; }
