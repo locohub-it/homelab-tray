@@ -34,6 +34,18 @@
       {#if c.blkRead != null}
         <p class="note">{t("stats.io", { read: bytes(c.blkRead), write: bytes(c.blkWrite ?? 0) })}</p>
       {/if}
+      {#if c.mounts?.length}
+        <div class="vols">
+          <div class="vols-h">{t("stats.volumes")}</div>
+          {#each c.mounts as m (m.destination)}
+            {@const full = `${m.source} → ${m.destination}${m.readOnly ? ` (${t("stats.readOnly")})` : ""}`}
+            <div class="vol" title={full}>
+              <span class="vp"><span class="vs">{m.source}</span><span class="va">→</span><span class="vd">{m.destination}</span></span>
+              {#if m.readOnly}<span class="ro">{t("stats.readOnly")}</span>{/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
     {:else if data}
       <p class="note">{t("stats.containerUnavailable")}</p>
     {:else}

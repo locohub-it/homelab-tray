@@ -7,14 +7,14 @@ A small tray / menu-bar app for **Windows, macOS and Linux** that lists the VMs,
 Features
 
 - One section per Proxmox server, one row per VM / LXC with a status dot; Docker containers are shown under the guest that runs Docker.
-- **Click a row** (or a server title) to expand live details, refreshed every 3 s while open: CPU, RAM, disk, uptime, network; for a server CPU, RAM and every storage. A guest with a GPU reader shows GPU load, VRAM, temperature and power. Docker containers have a small arrow on their row: it expands live CPU, RAM, network, disk I/O and uptime of that container (read through the same read-only Docker reader). A server with a temperature reader also lists its temperatures.
-- Hover a row to see its IP and the small arrow that opens its web page (the app probes common ports; you can override URLs and IPs). Click a Docker container to open its URL.
+- **Click a row** (or a server title) to expand live details, refreshed every 3 s while open: CPU, RAM, disk, uptime, network; for a server CPU, RAM and every storage. A guest with a GPU reader shows GPU load, VRAM, temperature and power. Docker containers work the same way: click the row to expand live CPU, RAM, network, disk I/O and uptime of that container, plus the list of its volumes and bind mounts (names and paths only, no sizes), all read through the same read-only Docker reader. A server with a temperature reader also lists its temperatures.
+- Hover a row to see its IP (or port, for Docker containers) and the small arrow that opens its web page (the app probes common ports; you can override URLs and IPs). The arrow is the same on VMs, LXC and Docker containers; clicking the row itself only shows or hides details.
 - **Right click** opens a native menu: open the page / Proxmox, copy the IP, connect via SSH (servers, LXC and Docker containers inside an LXC), Customize (name, icon, URL, IP, GPU reader).
 - **Notifications** when a running VM / LXC / container stops or a server stops answering (once per event). The row gets a red dot and the tray icon shows a badge until everything runs again. Hover an unreachable server to read the exact error.
 - **Pin** keeps the panel on top and lets you drag it by its title; the position is remembered.
 - **SSH** opens your terminal (macOS: Terminal, iTerm, Ghostty, Warp; Windows: Windows Terminal, PowerShell, Command Prompt; Linux: the usual emulators). Settings > Servers > **Passwordless SSH access** creates a key and copies it to the server.
 - Self-signed Proxmox certificates are supported by **pinning the certificate fingerprint** (trust on first use, you confirm it in Settings).
-- Follows the system light / dark theme (also the Windows taskbar theme for the tray icon), adjustable size, English and Italian (add your language by dropping a JSON file, see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- Follows the system light / dark theme (also the Windows taskbar theme for the tray icon), adjustable size, a choice of eight tray icons (rack, stack, drive, chip, home, cube, pulse, cloud; Settings > Appearance), English and Italian (add your language by dropping a JSON file, see [CONTRIBUTING.md](CONTRIBUTING.md)).
 - Refreshes when you open the panel and every 30 minutes in the background (`refreshSeconds`, minimum 300). Only one instance runs: starting the app again shows the panel.
 
 ## Install

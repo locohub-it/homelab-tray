@@ -38,6 +38,31 @@ def sd_circle(px, py, cx, cy, r):
     return math.hypot(px - cx, py - cy) - r
 
 
+def sd_seg(px, py, ax, ay, bx, by, r):
+    """Capsule: distance to the segment a-b minus the radius."""
+    dx, dy = bx - ax, by - ay
+    h = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - ax - dx * h, py - ay - dy * h) - r
+
+
+def sd_poly(px, py, pts):
+    """Signed distance to a simple polygon (negative inside)."""
+    d = (px - pts[0][0]) ** 2 + (py - pts[0][1]) ** 2
+    sign = 1.0
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        ex, ey = pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]
+        wx, wy = px - pts[i][0], py - pts[i][1]
+        t = max(0.0, min(1.0, (wx * ex + wy * ey) / (ex * ex + ey * ey)))
+        bx, by = wx - ex * t, wy - ey * t
+        d = min(d, bx * bx + by * by)
+        c = (py >= pts[i][1], py < pts[j][1], ex * wy > ey * wx)
+        if all(c) or not any(c):
+            sign = -sign
+        j = i
+    return sign * math.sqrt(d)
+
+
 def cov(d, aa):
     return min(1.0, max(0.0, 0.5 - d / aa))
 
@@ -89,8 +114,56 @@ def glyph_drive(x, y, aa, col):
     return col + (body * (1 - line) * (1 - dot) * (1 - led),)
 
 
+def glyph_chip(x, y, aa, col):
+    body = cov(sd_rrect(x, y, 0.5, 0.5, 0.27, 0.27, 0.06), aa)
+    hole = cov(sd_rrect(x, y, 0.5, 0.5, 0.15, 0.15, 0.03), aa)
+    core = cov(sd_rrect(x, y, 0.5, 0.5, 0.07, 0.07, 0.02), aa)
+    a = max(body * (1 - hole), core)
+    for t in (0.38, 0.62):
+        for sx in (-1, 1):
+            a = max(a, cov(sd_rrect(x, y, 0.5 + sx * 0.355, t, 0.095, 0.042, 0.015), aa))
+            a = max(a, cov(sd_rrect(x, y, t, 0.5 + sx * 0.355, 0.042, 0.095, 0.015), aa))
+    return col + (a,)
+
+
+def glyph_home(x, y, aa, col):
+    roof = cov(sd_poly(x, y, [(0.5, 0.08), (0.96, 0.52), (0.04, 0.52)]) - 0.02, aa)
+    body = cov(sd_rrect(x, y, 0.5, 0.7, 0.33, 0.2, 0.03), aa)
+    a = max(roof, body)
+    for cy in (0.63, 0.77):
+        a *= 1 - cov(sd_rrect(x, y, 0.5, cy, 0.17, 0.028, 0.02), aa)
+    return col + (a,)
+
+
+def glyph_cube(x, y, aa, col):
+    hexa = [(0.5, 0.07), (0.91, 0.29), (0.91, 0.71), (0.5, 0.93), (0.09, 0.71), (0.09, 0.29)]
+    a = cov(sd_poly(x, y, hexa) - 0.025, aa)
+    for ex, ey in ((0.09, 0.29), (0.91, 0.29), (0.5, 0.93)):
+        a *= 1 - cov(sd_seg(x, y, 0.5, 0.5, ex, ey, 0.03), aa)
+    return col + (a,)
+
+
+def glyph_pulse(x, y, aa, col):
+    pts = [(0.07, 0.52), (0.3, 0.52), (0.4, 0.2), (0.57, 0.8), (0.68, 0.52), (0.93, 0.52)]
+    d = min(sd_seg(x, y, *pts[i], *pts[i + 1], 0.065) for i in range(len(pts) - 1))
+    return col + (cov(d, aa),)
+
+
+def glyph_cloud(x, y, aa, col):
+    d = sd_rrect(x, y, 0.5, 0.67, 0.4, 0.15, 0.15)
+    d = min(d, sd_circle(x, y, 0.33, 0.52, 0.18))
+    d = min(d, sd_circle(x, y, 0.58, 0.43, 0.24))
+    return col + (cov(d, aa),)
+
+
+GLYPHS = (
+    ("rack", glyph_rack), ("stack", glyph_stack), ("drive", glyph_drive),
+    ("chip", glyph_chip), ("home", glyph_home), ("cube", glyph_cube), ("pulse", glyph_pulse), ("cloud", glyph_cloud),
+)
+
+
 def make_tray():
-    for name, fn in (("rack", glyph_rack), ("stack", glyph_stack), ("drive", glyph_drive)):
+    for name, fn in GLYPHS:
         for variant, col in (("dark", (0, 0, 0)), ("light", (255, 255, 255))):
             png = render(64, lambda x, y, aa, fn=fn, col=col: fn(x, y, aa, col))
             write_png(os.path.join(ROOT, "src-tauri/icons/tray", f"{name}-{variant}.png"), 64, 64, png)
@@ -100,7 +173,7 @@ def make_tray_alert():
     """Same glyphs with a badge (top right, cut out of the glyph with a ring).
     -dark  = black glyph + black badge (macOS template image: only the shape counts)
     -light = white glyph + red badge (Windows / Linux, no template tinting)"""
-    for name, fn in (("rack", glyph_rack), ("stack", glyph_stack), ("drive", glyph_drive)):
+    for name, fn in GLYPHS:
         for variant, col, badge in (("dark", (0, 0, 0), (0, 0, 0)), ("light", (255, 255, 255), (255, 59, 48))):
             def px(x, y, aa, fn=fn, col=col, badge=badge):
                 r, g, b, a = fn(x, y, aa, col)

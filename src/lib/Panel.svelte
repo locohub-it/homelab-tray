@@ -6,8 +6,6 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import ExternalLink from "@lucide/svelte/icons/external-link";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { api } from "./api";
   import { app } from "./store.svelte";
   import { t, errText } from "./i18n.svelte";
@@ -86,6 +84,10 @@
       `IP ${r.ip ?? "—"}`,
       t("panel.clickDetails"),
     ].join("\n");
+  }
+
+  function containerTitle(c: ContainerRow): string {
+    return [c.name, "Docker", containerDetail(c) || t("panel.noPort"), t("panel.clickDetails")].join("\n");
   }
 
   function containerDetail(c: ContainerRow): string {
@@ -281,12 +283,11 @@
         {@const ckey = `c:${r.id}|${c.id}`}
         <div
           class="row sub-row"
-          class:disabled={!c.url}
           role="button"
           tabindex="0"
-          title={`${c.name}\nDocker\n${containerDetail(c) || t("panel.noPort")}`}
-          onclick={() => open(c.url)}
-          onkeydown={(e) => keyAct(e, () => open(c.url))}
+          title={containerTitle(c)}
+          onclick={() => toggle(ckey)}
+          onkeydown={(e) => keyAct(e, () => toggle(ckey))}
           oncontextmenu={(e) => ctx(e, "container", c.id, r.id)}
         >
           <Icon name={TYPE_ICON.docker} size={11} class="muted" />
@@ -294,16 +295,21 @@
           <span class="name small">{displayName(key, c.name)}</span>
           <span class="spacer"></span>
           {#if containerDetail(c)}<span class="ip">{containerDetail(c)}</span>{/if}
-          <button
-            class="go icon-btn"
-            title={expanded[ckey] ? t("stats.collapseContainer") : t("stats.expandContainer")}
-            onclick={(e) => {
-              e.stopPropagation();
-              toggle(ckey);
-            }}
-          >
-            {#if expanded[ckey]}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}
-          </button>
+          {#if c.url}
+            <button
+              class="go icon-btn"
+              title={t("panel.open", { url: c.url })}
+              onclick={(e) => {
+                e.stopPropagation();
+                open(c.url);
+              }}
+            >
+              <ExternalLink size={13} />
+            </button>
+          {:else}
+            <!-- keeps the IP / port text and the dot aligned with rows that have the button -->
+            <span class="go icon-btn ph" aria-hidden="true"><ExternalLink size={13} /></span>
+          {/if}
           <Dot color={c.running ? "green" : flagged.has(ckey) ? "red" : "gray"} size={0.5} />
         </div>
         {#if expanded[ckey]}

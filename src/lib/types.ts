@@ -56,7 +56,7 @@ export interface AppConfig {
   /** id of the terminal used for SSH (see list_terminals); empty = first installed */
   terminalApp: string;
   pinnedOrigin?: { x: number; y: number } | null;
-  menuBarIcon: "rack" | "stack" | "drive" | string;
+  menuBarIcon: "rack" | "stack" | "drive" | "chip" | "home" | "cube" | "pulse" | "cloud" | string;
   language: string;
   [extra: string]: unknown;
 }
@@ -140,7 +140,17 @@ export interface GpuInfo {
   powerLimitW: number | null;
 }
 
+export interface MountInfo {
+  /** host path (bind) or volume name */
+  source: string;
+  destination: string;
+  readOnly: boolean;
+  kind: "bind" | "volume" | string;
+}
+
 export interface ContainerStats {
+  /** volumes and bind mounts (names and paths only, no sizes) */
+  mounts: MountInfo[];
   /** like `docker stats`: 100 = one full core */
   cpuPct: number;
   cpus: number;

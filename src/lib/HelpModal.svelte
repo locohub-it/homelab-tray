@@ -56,8 +56,8 @@
     <div class="modal-body">
       {#each intro as line}<p>{line}</p>{/each}
       <div class="codebox">
-        <pre>{code}</pre>
         <button class="btn copy" onclick={copy}>{copied ? t("help.copied") : t("help.copy")}</button>
+        <pre>{code}</pre>
       </div>
       {#each outro as line}<p>{line}</p>{/each}
       {@render extra?.()}

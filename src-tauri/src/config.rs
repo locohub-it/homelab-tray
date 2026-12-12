@@ -145,6 +145,9 @@ fn d_true() -> bool {
 fn d_lang() -> String {
     "auto".into()
 }
+/// Names of the tray icons that exist in `icons/tray/` (anything else falls back to rack).
+pub const TRAY_ICONS: [&str; 8] = ["rack", "stack", "drive", "chip", "home", "cube", "pulse", "cloud"];
+
 fn d_tray_icon() -> String {
     "rack".into()
 }
@@ -189,7 +192,7 @@ pub struct AppConfig {
     /// Terminal used for SSH (id from `terminal::list_terminals`; empty = first installed).
     #[serde(default)]
     pub terminal_app: String,
-    /// "rack" | "stack" | "drive"
+    /// "rack" | "stack" | "drive" | "chip" | "home" | "cube" | "pulse" | "cloud"
     #[serde(default = "d_tray_icon")]
     pub menu_bar_icon: String,
     /// "auto" or a locale code (file name in src/locales).
@@ -297,7 +300,7 @@ pub fn parse_config_ex(text: &str) -> Result<(AppConfig, bool), String> {
     cfg.refresh_seconds = snap_refresh(cfg.refresh_seconds);
     cfg.resource_alerts = cfg.resource_alerts.clamped();
     cfg.text_scale = cfg.text_scale.clamp(0.8, 1.8);
-    if !["rack", "stack", "drive"].contains(&cfg.menu_bar_icon.as_str()) {
+    if !TRAY_ICONS.contains(&cfg.menu_bar_icon.as_str()) {
         cfg.menu_bar_icon = iconmap::map_menu_icon(&cfg.menu_bar_icon).into();
     }
     for s in &mut cfg.servers {
@@ -540,6 +543,16 @@ mod tests {
         assert!(import_config(&json).unwrap().settings_size.is_none());
         stored.settings_size = None;
         assert!(!export_json(&stored).unwrap().contains("settingsSize"));
+    }
+
+    #[test]
+    fn tray_icon_names_survive_and_unknown_falls_back() {
+        for n in ["rack", "stack", "drive", "chip", "home", "cube", "pulse", "cloud"] {
+            let c = parse_config(&format!(r#"{{"menuBarIcon":"{n}"}}"#)).unwrap();
+            assert_eq!(c.menu_bar_icon, n);
+        }
+        let c = parse_config(r#"{"menuBarIcon":"banana"}"#).unwrap();
+        assert_eq!(c.menu_bar_icon, "rack");
     }
 
     #[test]

@@ -4,7 +4,7 @@
   import TrayGlyph from "./TrayGlyph.svelte";
 
   let { draft = $bindable() }: { draft: AppConfig } = $props();
-  const choices = ["rack", "stack", "drive"];
+  const choices = ["rack", "stack", "drive", "chip", "home", "cube", "pulse", "cloud"];
   const pct = $derived(Math.round(draft.textScale * 100));
 </script>
 
