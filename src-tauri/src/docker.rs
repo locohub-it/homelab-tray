@@ -88,44 +88,6 @@ pub struct ContainerStats {
     pub blk_write: Option<f64>,
     /// seconds since the container started (None if it is not running or the time is unknown)
     pub uptime: Option<i64>,
-    /// bind mounts and volumes (from /json, no extra request); no sizes
-    pub mounts: Vec<MountInfo>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MountInfo {
-    /// host path (bind) or volume name (anonymous volumes: first 12 characters)
-    pub source: String,
-    pub destination: String,
-    pub read_only: bool,
-    /// "bind" | "volume" | other Docker mount type
-    pub kind: String,
-}
-
-/// Reads only `Mounts` of the `/containers/{id}/json` answer (the rest holds env vars with secrets).
-pub fn parse_mounts(v: &Value) -> Vec<MountInfo> {
-    let mut out: Vec<MountInfo> = Vec::new();
-    for m in v["Mounts"].as_array().into_iter().flatten() {
-        let kind = m["Type"].as_str().unwrap_or("").to_string();
-        let dest = m["Destination"].as_str().unwrap_or("");
-        let src = m["Source"].as_str().unwrap_or("");
-        if kind == "tmpfs" || dest.is_empty() || src.ends_with("docker.sock") || dest.ends_with("docker.sock") {
-            continue;
-        }
-        let mut source = if kind == "volume" { m["Name"].as_str().unwrap_or(src) } else { src }.to_string();
-        if source.len() == 64 && source.bytes().all(|b| b.is_ascii_hexdigit()) {
-            source.truncate(12);
-        }
-        out.push(MountInfo {
-            source,
-            destination: dest.to_string(),
-            read_only: m["RW"].as_bool() == Some(false),
-            kind: if kind.is_empty() { "bind".into() } else { kind },
-        });
-    }
-    out.sort_by(|a, b| a.destination.cmp(&b.destination));
-    out
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -191,7 +153,6 @@ pub fn parse_stats(v: &Value, uptime: Option<i64>) -> Option<ContainerStats> {
         blk_read: any_blk.then_some(rd),
         blk_write: any_blk.then_some(wr),
         uptime,
-        mounts: Vec::new(),
     })
 }
 
@@ -265,9 +226,29 @@ pub async fn fetch_stats(base_url: &str, container: &str) -> Option<ContainerSta
     let (stats, info) = futures::join!(get(build("stats", true)?), get(build("json", false)?));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let uptime = info.as_ref().and_then(|i| parse_uptime(i, now));
-    let mut st = parse_stats(&stats?, uptime)?;
-    st.mounts = info.as_ref().map(parse_mounts).unwrap_or_default();
-    Some(st)
+    parse_stats(&stats?, uptime)
+}
+
+/// `SizeRootFs` of `/containers/{id}/json?size=1`: image layers + the container's own files, in bytes
+/// (volumes are not included). Only this field is read; the answer also holds env vars with secrets.
+pub fn parse_size_rootfs(v: &Value) -> Option<f64> {
+    v["SizeRootFs"].as_f64().filter(|n| *n >= 0.0)
+}
+
+/// GET /containers/{name}/json?size=1 (can take a few seconds on big hosts, so 20 s timeout).
+pub async fn fetch_size(base_url: &str, container: &str) -> Option<f64> {
+    let mut u = reqwest::Url::parse(base_url.trim()).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    u.path_segments_mut().ok()?.pop_if_empty().extend(["containers", container, "json"]);
+    u.query_pairs_mut().append_pair("size", "1");
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
+    let r = client.get(u).send().await.ok()?;
+    if r.status().as_u16() != 200 {
+        return None;
+    }
+    parse_size_rootfs(&serde_json::from_str::<Value>(&r.text().await.ok()?).ok()?)
 }
 
 #[cfg(test)]
@@ -356,34 +337,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_mounts() {
-        let anon = "a".repeat(64);
-        let v: Value = serde_json::from_str(&format!(
-            r#"{{"Config":{{"Env":["SECRET=x"]}},"Mounts":[
-            {{"Type":"volume","Name":"pgdata","Source":"/var/lib/docker/volumes/pgdata/_data","Destination":"/var/lib/postgresql/data","RW":true}},
-            {{"Type":"bind","Source":"/srv/media","Destination":"/media","RW":false}},
-            {{"Type":"volume","Name":"{anon}","Source":"/var/lib/docker/volumes/x/_data","Destination":"/cache","RW":true}},
-            {{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}},
-            {{"Type":"tmpfs","Destination":"/run","RW":true}},
-            {{"Type":"bind","Source":"/srv/cfg","Destination":"/config","RW":true}}]}}"#
-        ))
-        .unwrap();
-        let m = parse_mounts(&v);
-        let dests: Vec<&str> = m.iter().map(|x| x.destination.as_str()).collect();
-        assert_eq!(dests, ["/cache", "/config", "/media", "/var/lib/postgresql/data"], "sorted, socket and tmpfs skipped");
-        assert_eq!((m[0].source.as_str(), m[0].kind.as_str()), ("aaaaaaaaaaaa", "volume"), "anonymous volume shortened");
-        assert_eq!((m[1].source.as_str(), m[1].kind.as_str(), m[1].read_only), ("/srv/cfg", "bind", false));
-        assert!(m[2].read_only && m[2].source == "/srv/media");
-        assert_eq!((m[3].source.as_str(), m[3].kind.as_str()), ("pgdata", "volume"), "named volume keeps its name");
-        let j = serde_json::to_value(&m[2]).unwrap();
-        assert_eq!(j["readOnly"], true);
-    }
-
-    #[test]
-    fn missing_or_null_mounts_is_empty() {
-        for t in [r#"{}"#, r#"{"Mounts":null}"#, r#"{"Mounts":[]}"#, "[]"] {
-            let v: Value = serde_json::from_str(t).unwrap();
-            assert!(parse_mounts(&v).is_empty(), "{t}");
-        }
+    fn size_rootfs_only() {
+        let v: Value = serde_json::from_str(r#"{"Config":{"Env":["A=b"]},"SizeRw":5,"SizeRootFs":1234567}"#).unwrap();
+        assert_eq!(parse_size_rootfs(&v), Some(1234567.0));
+        let v: Value = serde_json::from_str(r#"{"SizeRw":5}"#).unwrap();
+        assert_eq!(parse_size_rootfs(&v), None);
+        let v: Value = serde_json::from_str(r#"{"SizeRootFs":null}"#).unwrap();
+        assert_eq!(parse_size_rootfs(&v), None);
     }
 }

@@ -287,6 +287,15 @@ pub async fn get_live(app: AppHandle, ids: Vec<String>) -> HashMap<String, LiveD
     stats::fetch_live(&cfg, &snap, ids).await
 }
 
+/// Size of one Docker container and the disk of its guest. Asked once when a container row is opened
+/// (not part of `get_live`, which polls every 3 s). `id` = "c:<guestId>|<dockerHost>/<containerName>".
+#[tauri::command]
+pub async fn get_container_disk(app: AppHandle, id: String) -> stats::ContainerDisk {
+    let cfg = load_config(&app);
+    let snap = app.state::<AppState>().snapshot.lock().unwrap().clone();
+    stats::fetch_container_disk(&cfg, &snap, &id).await
+}
+
 /// Connects once and returns the SHA-256 fingerprint of the server certificate (trust on first use:
 /// the UI shows it and the user confirms).
 #[tauri::command]

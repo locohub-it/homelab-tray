@@ -230,13 +230,11 @@ button { font: inherit; color: inherit; }
 .actions.end { justify-content: flex-end; }
 .help-link { align-self: flex-start; }
 
-/* ---- volumes list inside container stats ---- */
-.vols { display: flex; flex-direction: column; gap: 0.1em; min-width: 0; margin-top: 0.15em; }
-.vols-h { font-size: 0.76em; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-.vol { display: flex; align-items: baseline; gap: 0.5em; min-width: 0; font-size: 0.8em; }
-.vol .vp { flex: 1 1 auto; min-width: 0; display: flex; gap: 0.4em; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
-.vol .vs, .vol .vd { min-width: 3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vol .vs { flex: 0 1 auto; }
-.vol .vd { flex: 0 1 auto; }
-.vol .va { flex: none; }
-.vol .ro { flex: none; font-size: 0.85em; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
+/* ---- container disk bar: orange = the container, inside the blue = all space used on the guest's disk ---- */
+:root { --orange: #f57c00; --orange-text: #b84a00; }
+@media (prefers-color-scheme: dark) { :root { --orange: #ff8a24; --orange-text: #ffa04d; } }
+.stat .fill { position: relative; }
+.stat .fill.has-inner { min-width: 3px; }
+.stat .inner { position: absolute; left: 0; top: 0; bottom: 0; min-width: 3px; max-width: 100%; background: var(--orange); border-radius: 99px; }
+.stat .val.orange { color: var(--orange-text); font-weight: 600; }
+.stat .bar-gap { flex: 1; min-width: 2em; }

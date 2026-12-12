@@ -140,17 +140,7 @@ export interface GpuInfo {
   powerLimitW: number | null;
 }
 
-export interface MountInfo {
-  /** host path (bind) or volume name */
-  source: string;
-  destination: string;
-  readOnly: boolean;
-  kind: "bind" | "volume" | string;
-}
-
 export interface ContainerStats {
-  /** volumes and bind mounts (names and paths only, no sizes) */
-  mounts: MountInfo[];
   /** like `docker stats`: 100 = one full core */
   cpuPct: number;
   cpus: number;
@@ -169,6 +159,13 @@ export interface TempInfo {
   celsius: number;
   max: number | null;
   crit: number | null;
+}
+
+/** Size of a container (image + own files, no volumes) and the disk of the guest it runs in. */
+export interface ContainerDisk {
+  size: number | null;
+  guestUsed: number | null;
+  guestTotal: number | null;
 }
 
 export interface LiveData {

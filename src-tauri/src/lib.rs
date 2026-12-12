@@ -43,6 +43,7 @@ pub fn run() {
             commands::get_customize_target,
             commands::save_customization,
             commands::get_live,
+            commands::get_container_disk,
             commands::list_terminals,
             commands::setup_ssh_key,
             commands::show_context_menu,

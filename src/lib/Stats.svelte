@@ -2,7 +2,7 @@
   import { t } from "./i18n.svelte";
   import { bytes, gpuLine, num, pair, pct, tempList, uptime } from "./fmt";
   import StatBar from "./StatBar.svelte";
-  import type { GuestRow, LiveData, Section } from "./types";
+  import type { ContainerDisk, GuestRow, LiveData, Section } from "./types";
 
   let {
     kind,
@@ -10,10 +10,29 @@
     section,
     data,
     running = true,
-  }: { kind: "guest" | "server" | "container"; row?: GuestRow; section?: Section; data?: LiveData; running?: boolean } = $props();
+    disk,
+  }: {
+    kind: "guest" | "server" | "container";
+    row?: GuestRow;
+    section?: Section;
+    data?: LiveData;
+    running?: boolean;
+    /** container only: size + guest disk, asked once per opening (undefined = still loading) */
+    disk?: ContainerDisk;
+  } = $props();
   const g = $derived(data?.guest ?? null);
   const n = $derived(data?.node ?? null);
   const c = $derived(data?.container ?? null);
+  const upNet = $derived(
+    c
+      ? [
+          c.uptime != null ? t("stats.up", { time: uptime(c.uptime) }) : null,
+          c.netRx != null ? `${t("stats.network")} ↓ ${bytes(c.netRx)} ↑ ${bytes(c.netTx ?? 0)}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "",
+  );
   const temps = $derived(tempList(data?.temps ?? []));
 </script>
 
@@ -24,27 +43,28 @@
     {:else if c}
       <StatBar label={t("stats.cpu")} fraction={c.cpuPct / (100 * c.cpus)} value={`${num(c.cpuPct, 0)}% · ${t("stats.cores", { n: c.cpus })}`} />
       <StatBar label={t("stats.ram")} fraction={c.memLimit > 0 ? c.memUsed / c.memLimit : 0} value={c.memLimit > 0 ? pair(c.memUsed, c.memLimit) : bytes(c.memUsed)} />
-      {#if c.uptime != null || c.netRx != null}
-        <p class="note">
-          {#if c.uptime != null}{t("stats.up", { time: uptime(c.uptime) })}{/if}{#if c.uptime != null && c.netRx != null}
-            ·
-          {/if}{#if c.netRx != null}{t("stats.network")} ↓ {bytes(c.netRx)} ↑ {bytes(c.netTx ?? 0)}{/if}
-        </p>
+      {#if !disk}
+        <!-- still loading: empty bar so the layout does not jump -->
+        <StatBar label={t("stats.disk")} fraction={0} value="…" plain />
+      {:else if disk.guestTotal != null && disk.guestTotal > 0}
+        <StatBar
+          label={t("stats.disk")}
+          fraction={(disk.guestUsed ?? 0) / disk.guestTotal}
+          inner={disk.size != null ? disk.size / disk.guestTotal : null}
+          value={disk.size != null ? bytes(disk.size) : "—"}
+          valueClass={disk.size != null ? "orange" : ""}
+          sub={disk.guestUsed != null ? t("stats.diskUsedOf", { used: bytes(disk.guestUsed), total: bytes(disk.guestTotal) }) : ""}
+          title={t("stats.diskHint")}
+          plain
+        />
+      {:else if disk.size != null}
+        <StatBar label={t("stats.disk")} fraction={0} value={bytes(disk.size)} valueClass="orange" title={t("stats.diskHint")} bar={false} />
+      {/if}
+      {#if upNet}
+        <p class="note">{upNet}</p>
       {/if}
       {#if c.blkRead != null}
         <p class="note">{t("stats.io", { read: bytes(c.blkRead), write: bytes(c.blkWrite ?? 0) })}</p>
-      {/if}
-      {#if c.mounts?.length}
-        <div class="vols">
-          <div class="vols-h">{t("stats.volumes")}</div>
-          {#each c.mounts as m (m.destination)}
-            {@const full = `${m.source} → ${m.destination}${m.readOnly ? ` (${t("stats.readOnly")})` : ""}`}
-            <div class="vol" title={full}>
-              <span class="vp"><span class="vs">{m.source}</span><span class="va">→</span><span class="vd">{m.destination}</span></span>
-              {#if m.readOnly}<span class="ro">{t("stats.readOnly")}</span>{/if}
-            </div>
-          {/each}
-        </div>
       {/if}
     {:else if data}
       <p class="note">{t("stats.containerUnavailable")}</p>

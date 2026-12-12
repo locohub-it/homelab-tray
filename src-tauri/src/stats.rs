@@ -107,6 +107,25 @@ pub fn parse_guest(d: &Value) -> Option<GuestStats> {
     })
 }
 
+/// Size of one container plus the disk of the guest it runs in (separate from `get_live`: heavier, asked once).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerDisk {
+    /// image + the container's own files, volumes not included
+    pub size: Option<f64>,
+    pub guest_used: Option<f64>,
+    pub guest_total: Option<f64>,
+}
+
+/// Used / total disk of the guest. Only an LXC reports its used space (a VM's `disk` is not real).
+pub fn guest_disk(g: &GuestStats, kind: GuestKind) -> (Option<f64>, Option<f64>) {
+    if kind == GuestKind::Lxc && g.maxdisk > 0.0 {
+        (Some(g.disk), Some(g.maxdisk))
+    } else {
+        (None, None)
+    }
+}
+
 /// `data` of GET /nodes/{node}/status
 pub fn parse_node(d: &Value) -> Option<NodeStats> {
     d.as_object()?;
@@ -270,6 +289,42 @@ async fn fetch_container(cfg: &AppConfig, snap: &Snapshot, rest: &str) -> Option
     Some(LiveData { container: docker::fetch_stats(&host.url, &c.name).await, ..Default::default() })
 }
 
+/// `id` = "c:<guestId>|<dockerHost>/<containerName>". Both sides are fetched in parallel; a failure leaves
+/// its fields empty.
+pub async fn fetch_container_disk(cfg: &AppConfig, snap: &Snapshot, id: &str) -> ContainerDisk {
+    let mut out = ContainerDisk::default();
+    let Some(rest) = id.strip_prefix("c:") else { return out };
+    let Some((guest, cid)) = rest.split_once('|') else { return out };
+    let Some((sec, row)) = snap.sections.iter().find_map(|s| s.rows.iter().find(|r| r.id == guest).map(|r| (s, r))) else {
+        return out;
+    };
+    let Some(c) = row.containers.iter().flatten().find(|c| c.id == cid) else { return out };
+    let host = cfg.docker_hosts.iter().find(|d| d.name == c.docker_host && d.attach_to == guest);
+    let size_fut = async {
+        match host {
+            Some(h) => docker::fetch_size(&h.url, &c.name).await,
+            None => None,
+        }
+    };
+    let guest_fut = async {
+        let server = cfg.server(&sec.id)?;
+        let client = ProxmoxClient::new(server, server.token_secret.clone(), true).ok()?;
+        let kind = match row.kind {
+            GuestKind::Vm => "qemu",
+            GuestKind::Lxc => "lxc",
+        };
+        let st = client.get(&format!("/nodes/{}/{kind}/{}/status/current", row.node, row.vmid)).await.ok()?;
+        Some(guest_disk(&parse_guest(&st)?, row.kind))
+    };
+    let (size, g) = futures::join!(size_fut, guest_fut);
+    out.size = size;
+    if let Some((u, t)) = g {
+        out.guest_used = u;
+        out.guest_total = t;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +345,18 @@ mod tests {
         let stopped = parse_guest(&j(r#"{"status":"stopped","cpus":1}"#)).unwrap();
         assert!(!stopped.running);
         assert!(parse_guest(&j("[]")).is_none());
+    }
+
+    #[test]
+    fn guest_disk_lxc_vm_and_zero() {
+        let lxc = parse_guest(&j(r#"{"status":"running","disk":8800000000,"maxdisk":34359738368}"#)).unwrap();
+        assert_eq!(guest_disk(&lxc, GuestKind::Lxc), (Some(8800000000.0), Some(34359738368.0)));
+        assert_eq!(guest_disk(&lxc, GuestKind::Vm), (None, None), "a VM does not report its used space");
+        let zero = parse_guest(&j(r#"{"status":"running","disk":0,"maxdisk":0}"#)).unwrap();
+        assert_eq!(guest_disk(&zero, GuestKind::Lxc), (None, None));
+        let serialized = serde_json::to_value(ContainerDisk { size: Some(1.0), guest_used: None, guest_total: Some(2.0) }).unwrap();
+        assert_eq!(serialized["guestTotal"], 2.0);
+        assert!(serialized["guestUsed"].is_null());
     }
 
     #[test]

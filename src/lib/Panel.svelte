@@ -13,7 +13,7 @@
   import Icon from "./Icon.svelte";
   import Dot from "./Dot.svelte";
   import Stats from "./Stats.svelte";
-  import type { ContainerRow, GuestRow, LiveData, Section } from "./types";
+  import type { ContainerDisk, ContainerRow, GuestRow, LiveData, Section } from "./types";
 
   const scale = $derived(Math.min(Math.max(app.config?.textScale ?? 1.2, 0.8), 1.8));
   const pinned = $derived(app.config?.pinned ?? false);
@@ -28,9 +28,34 @@
   let live = $state<Record<string, LiveData>>({});
   let visible = $state(false);
 
+  // Container size + guest disk: asked once each time a running container row is opened (not polled).
+  let disk = $state<Record<string, ContainerDisk>>({});
+  const diskTurn: Record<string, number> = {};
+
   function toggle(id: string) {
     expanded[id] = !expanded[id];
-    if (!expanded[id]) delete live[id];
+    if (!expanded[id]) {
+      delete live[id];
+      delete disk[id];
+      diskTurn[id] = (diskTurn[id] ?? 0) + 1; // a late answer for the old opening is ignored
+    }
+  }
+
+  function toggleContainer(key: string, c: ContainerRow) {
+    toggle(key);
+    if (!expanded[key]) return;
+    if (!c.running) {
+      // Nothing to ask: if it starts while open, the disk row stays hidden instead of loading forever.
+      disk[key] = { size: null, guestUsed: null, guestTotal: null };
+      return;
+    }
+    const turn = (diskTurn[key] = (diskTurn[key] ?? 0) + 1);
+    api
+      .getContainerDisk(key)
+      .catch(() => ({ size: null, guestUsed: null, guestTotal: null }) as ContainerDisk)
+      .then((d) => {
+        if (expanded[key] && diskTurn[key] === turn) disk[key] = d;
+      });
   }
 
   $effect(() => {
@@ -286,8 +311,8 @@
           role="button"
           tabindex="0"
           title={containerTitle(c)}
-          onclick={() => toggle(ckey)}
-          onkeydown={(e) => keyAct(e, () => toggle(ckey))}
+          onclick={() => toggleContainer(ckey, c)}
+          onkeydown={(e) => keyAct(e, () => toggleContainer(ckey, c))}
           oncontextmenu={(e) => ctx(e, "container", c.id, r.id)}
         >
           <Icon name={TYPE_ICON.docker} size={11} class="muted" />
@@ -313,7 +338,7 @@
           <Dot color={c.running ? "green" : flagged.has(ckey) ? "red" : "gray"} size={0.5} />
         </div>
         {#if expanded[ckey]}
-          <Stats kind="container" running={c.running} data={live[ckey]} />
+          <Stats kind="container" running={c.running} data={live[ckey]} disk={disk[ckey]} />
         {/if}
       {/each}
       {#if r.dockerError}

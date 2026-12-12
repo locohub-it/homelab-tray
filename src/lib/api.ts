@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, CustomizeTarget, LiveData, PowerPerms, ServerConfig, Snapshot, TerminalInfo } from "./types";
+import type { AppConfig, ContainerDisk, CustomizeTarget, LiveData, PowerPerms, ServerConfig, Snapshot, TerminalInfo } from "./types";
 
 export interface MenuLabels {
   open: string;
@@ -37,6 +37,7 @@ export const api = {
   exportConfig: () => invoke<string | null>("export_config"),
   setPinned: (pinned: boolean) => invoke<void>("set_pinned", { pinned }),
   getSnapshot: () => invoke<Snapshot>("get_snapshot"),
+  getContainerDisk: (id: string) => invoke<ContainerDisk>("get_container_disk", { id }),
   getLive: (ids: string[]) => invoke<Record<string, LiveData>>("get_live", { ids }),
   refreshNow: () => invoke<void>("refresh_now"),
   fetchFingerprint: (host: string) => invoke<string>("fetch_fingerprint", { host }),
