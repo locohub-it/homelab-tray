@@ -2,7 +2,21 @@
 
 A small tray / menu-bar app for **Windows, macOS and Linux** that lists the VMs, LXC containers and Docker containers of your Proxmox VE servers, shows whether they are running and opens their web page with one click. It is **read-only**: it never starts, stops or changes anything.
 
-> Screenshot: _coming soon_ (`docs/screenshot.png`)
+<p align="center">
+  <img src="docs/panel-light.png" width="46%" alt="Panel, light theme: two Proxmox servers with their VMs, LXC and Docker containers and live statistics">
+  <img src="docs/panel-dark.png" width="46%" alt="Panel, dark theme">
+</p>
+
+<details>
+<summary>Settings window</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png">
+  <img src="docs/settings-light.png" width="780" alt="Settings window, General tab">
+</picture>
+</details>
+
+_Pictures of version 0.2 (preview) with invented data._
 
 Features
 
