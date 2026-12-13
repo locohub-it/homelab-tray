@@ -53,7 +53,6 @@
           fraction={(disk.guestUsed ?? 0) / disk.guestTotal}
           inner={disk.size != null ? disk.size / disk.guestTotal : null}
           value={disk.size != null ? bytes(disk.size) : "—"}
-          sub={disk.guestUsed != null ? t("stats.diskUsedOf", { used: bytes(disk.guestUsed), total: bytes(disk.guestTotal) }) : ""}
           title={t("stats.diskHint")}
           plain
         />
@@ -75,7 +74,7 @@
       <StatBar label={t("stats.cpu")} fraction={n.cpu} value={`${pct(n.cpu)} · ${t("stats.cores", { n: n.cpus })}`} />
       <StatBar label={t("stats.ram")} fraction={n.memTotal > 0 ? n.memUsed / n.memTotal : 0} value={pair(n.memUsed, n.memTotal)} />
       {#each data?.storages ?? [] as st (st.name)}
-        <StatBar label={st.name} fraction={st.used / st.total} value={pair(st.used, st.total)} sub={t("stats.free", { size: bytes(st.avail) })} />
+        <StatBar label={st.name} fraction={st.used / st.total} value={pair(st.used, st.total)} />
       {/each}
       {#if temps.length}
         <div class="temps" title={t("stats.temps")}>
@@ -127,7 +126,6 @@
             label={t("stats.disk")}
             fraction={g.disk / g.maxdisk}
             value={pair(g.disk, g.maxdisk)}
-            sub={t("stats.free", { size: bytes(Math.max(0, g.maxdisk - g.disk)) })}
           />
         {:else if g.maxdisk > 0}
           <p class="note">{t("stats.diskAssigned", { size: bytes(g.maxdisk) })}</p>

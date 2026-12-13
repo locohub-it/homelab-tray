@@ -190,7 +190,6 @@ button { font: inherit; color: inherit; }
 .stat .fill.warm { background: #ff9f0a; }
 .stat .fill.hot { background: var(--red); }
 .stat .val { flex: none; width: 9em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-sub { font-size: 0.76em; color: var(--muted); margin: -0.2em 0 0 4.9em; }
 /* disk health rows (server details) */
 .disk-title { margin-top: 0.2em; }
 .disk { display: flex; align-items: center; gap: 0.5em; font-size: 0.82em; font-variant-numeric: tabular-nums; }

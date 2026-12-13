@@ -1,12 +1,11 @@
 <script lang="ts">
-  // One thin bar: label left, value right (like the macOS Activity Monitor), optional second line.
+  // One thin bar: label left, value right (like the macOS Activity Monitor).
   // `inner` (0..1 of the whole track) draws a second colour inside the filled part, from its left edge.
   // `plain` keeps the fill blue at any level; `bar={false}` shows label and value only.
   let {
     label,
     fraction,
     value,
-    sub = "",
     inner = null,
     plain = false,
     bar = true,
@@ -15,7 +14,6 @@
     label: string;
     fraction: number;
     value: string;
-    sub?: string;
     inner?: number | null;
     plain?: boolean;
     bar?: boolean;
@@ -42,4 +40,3 @@
   {/if}
   <span class="val">{value}</span>
 </div>
-{#if sub}<div class="stat-sub">{sub}</div>{/if}
