@@ -2,6 +2,7 @@
 //! Docker container. Read-only GETs.
 
 use crate::config::AppConfig;
+use crate::disks::{self, DiskCache, DisksLive};
 use crate::docker::{self, ContainerStats};
 use crate::proxmox::{GuestKind, ProxmoxClient};
 use crate::refresh::Snapshot;
@@ -81,6 +82,8 @@ pub struct LiveData {
     pub container: Option<ContainerStats>,
     /// Temperature reader sensors of a server (None = no reader configured or it did not answer).
     pub temps: Option<Vec<TempInfo>>,
+    /// Disk health of a server (None = the option is off).
+    pub disks: Option<DisksLive>,
 }
 
 fn dbl(v: &Value) -> Option<f64> {
@@ -218,15 +221,15 @@ async fn fetch_temps(url: &str) -> Option<Vec<TempInfo>> {
 }
 
 /// Fetches live data for the given row ids: "srv:<serverId>" or "<serverId>/<vmid>".
-pub async fn fetch_live(cfg: &AppConfig, snap: &Snapshot, ids: Vec<String>) -> HashMap<String, LiveData> {
+pub async fn fetch_live(cfg: &AppConfig, snap: &Snapshot, ids: Vec<String>, disk_cache: &DiskCache) -> HashMap<String, LiveData> {
     let jobs = ids.into_iter().map(|id| async move {
-        let data = fetch_one(cfg, snap, &id).await;
+        let data = fetch_one(cfg, snap, &id, disk_cache).await;
         (id, data)
     });
     futures::future::join_all(jobs).await.into_iter().filter_map(|(id, d)| d.map(|d| (id, d))).collect()
 }
 
-async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str) -> Option<LiveData> {
+async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str, disk_cache: &DiskCache) -> Option<LiveData> {
     if let Some(sid) = id.strip_prefix("srv:") {
         let server = cfg.server(sid)?;
         let node = snap.sections.iter().find(|s| s.id == sid)?.node.clone()?;
@@ -239,11 +242,19 @@ async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str) -> Option<LiveDat
                 None => None,
             }
         };
-        let (st, sg, temps) = futures::join!(client.get(&p_status), client.get(&p_storage), temp_fut);
+        let disks_fut = async {
+            if cfg.expert.disk_health_active() {
+                Some(disks::live(disk_cache, server, Some(&node)).await)
+            } else {
+                None
+            }
+        };
+        let (st, sg, temps, disks) = futures::join!(client.get(&p_status), client.get(&p_storage), temp_fut, disks_fut);
         return Some(LiveData {
             node: st.ok().as_ref().and_then(parse_node),
             storages: sg.ok().map(|v| parse_storages(&v)),
             temps,
+            disks,
             ..Default::default()
         });
     }

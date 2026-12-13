@@ -4,6 +4,7 @@ mod commands;
 mod config;
 mod ctxmenu;
 mod detect;
+mod disks;
 mod docker;
 mod iconmap;
 mod panel;
@@ -71,7 +72,8 @@ pub fn run() {
             panel::create_panel(&handle, cfg.text_scale)?;
             panel::setup_tray(&handle, &cfg.menu_bar_icon)?;
             commands::spawn_refresh_loop(handle.clone());
-            alerts::spawn_loop(handle);
+            alerts::spawn_loop(handle.clone());
+            disks::spawn_loop(handle);
             Ok(())
         })
         .build(tauri::generate_context!())

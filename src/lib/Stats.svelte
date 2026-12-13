@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { t } from "./i18n.svelte";
-  import { bytes, gpuLine, num, pair, pct, tempList, uptime } from "./fmt";
+  import { t, errText } from "./i18n.svelte";
+  import { bytes, diskLabel, diskReason, gpuLine, num, pair, pct, tempList, uptime } from "./fmt";
   import StatBar from "./StatBar.svelte";
+  import Dot from "./Dot.svelte";
   import type { ContainerDisk, GuestRow, LiveData, Section } from "./types";
 
   let {
@@ -52,19 +53,15 @@
           fraction={(disk.guestUsed ?? 0) / disk.guestTotal}
           inner={disk.size != null ? disk.size / disk.guestTotal : null}
           value={disk.size != null ? bytes(disk.size) : "—"}
-          valueClass={disk.size != null ? "orange" : ""}
           sub={disk.guestUsed != null ? t("stats.diskUsedOf", { used: bytes(disk.guestUsed), total: bytes(disk.guestTotal) }) : ""}
           title={t("stats.diskHint")}
           plain
         />
       {:else if disk.size != null}
-        <StatBar label={t("stats.disk")} fraction={0} value={bytes(disk.size)} valueClass="orange" title={t("stats.diskHint")} bar={false} />
+        <StatBar label={t("stats.disk")} fraction={0} value={bytes(disk.size)} title={t("stats.diskHint")} bar={false} />
       {/if}
       {#if upNet}
         <p class="note">{upNet}</p>
-      {/if}
-      {#if c.blkRead != null}
-        <p class="note">{t("stats.io", { read: bytes(c.blkRead), write: bytes(c.blkWrite ?? 0) })}</p>
       {/if}
     {:else if data}
       <p class="note">{t("stats.containerUnavailable")}</p>
@@ -77,7 +74,6 @@
     {:else if n}
       <StatBar label={t("stats.cpu")} fraction={n.cpu} value={`${pct(n.cpu)} · ${t("stats.cores", { n: n.cpus })}`} />
       <StatBar label={t("stats.ram")} fraction={n.memTotal > 0 ? n.memUsed / n.memTotal : 0} value={pair(n.memUsed, n.memTotal)} />
-      <p class="note">{t("stats.up", { time: uptime(n.uptime) })}</p>
       {#each data?.storages ?? [] as st (st.name)}
         <StatBar label={st.name} fraction={st.used / st.total} value={pair(st.used, st.total)} sub={t("stats.free", { size: bytes(st.avail) })} />
       {/each}
@@ -88,6 +84,32 @@
           {/each}
         </div>
       {/if}
+      {#if data?.disks}
+        <p class="note disk-title">{t("stats.disks")}</p>
+        {#if data.disks.error}
+          <p class="note" title={errText(data.disks.error)}>{t("disks.unavailable")}</p>
+        {:else}
+          {#each data.disks.items as d, i (i)}
+            <div class="disk" title={[d.model, d.hours != null ? t("disks.hours", { n: d.hours }) : ""].filter(Boolean).join(" · ")}>
+              <Dot color={d.level === "ok" ? "green" : d.level === "warn" ? "yellow" : d.level === "bad" ? "red" : "gray"} size={0.5} />
+              <span class="dl">{diskLabel(d)}</span>
+              <span class="dv {d.level}">
+                {#if d.level === "ok"}
+                  {d.lifeLeft != null ? t("disks.life", { n: d.lifeLeft }) : t("disks.ok")}
+                {:else}
+                  {t(`disks.${d.level}`)}
+                {/if}
+              </span>
+            </div>
+            {#if d.level === "warn" || d.level === "bad"}
+              {#each d.reasons as r, j (j)}
+                <div class="disk-sub">{diskReason(r)}</div>
+              {/each}
+            {/if}
+          {/each}
+        {/if}
+      {/if}
+      <p class="note">{t("stats.up", { time: uptime(n.uptime) })}</p>
     {:else}
       <p class="note">{t("stats.loading")}</p>
     {/if}

@@ -4,6 +4,7 @@
   import { t, errText } from "./i18n.svelte";
   import type { AppConfig, PowerPerms, ServerConfig } from "./types";
   import HelpModal from "./HelpModal.svelte";
+  import Dot from "./Dot.svelte";
 
   let { draft = $bindable() }: { draft: AppConfig } = $props();
 
@@ -55,7 +56,17 @@
       <span>{t("expert.nodePower")}</span>
     </label>
     <p class="note">{t("expert.nodeNote")}</p>
+    <label class="check">
+      <input type="checkbox" bind:checked={draft.expert.diskHealth} />
+      <span>{t("expert.diskHealth")}</span>
+    </label>
+    <p class="note">{t("expert.diskHealthNote")}</p>
   </fieldset>
+  <div class="legend">
+    <span><Dot color="green" size={0.6} />{t("expert.legendOk")}</span>
+    <span><Dot color="yellow" size={0.6} />{t("expert.legendWarn")}</span>
+    <span><Dot color="red" size={0.6} />{t("expert.legendBad")}</span>
+  </div>
 
   <fieldset class="box">
     <legend>{t("expert.boxPermissions")}</legend>

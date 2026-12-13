@@ -27,6 +27,11 @@ export interface BackendLabels {
   metricCpu: string;
   metricRam: string;
   metricDisk: string;
+  notifDiskWarn: string;
+  notifDiskBad: string;
+  notifDiskBody: string;
+  /** reason code -> text with {n} */
+  diskReasons: Record<string, string>;
 }
 
 export const api = {

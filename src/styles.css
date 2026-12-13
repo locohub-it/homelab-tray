@@ -35,6 +35,7 @@ button { font: inherit; color: inherit; }
 .dot.green { background: var(--green); }
 .dot.gray { background: var(--gray); }
 .dot.red { background: var(--red); }
+.dot.yellow { background: #ff9f0a; }
 
 /* ---- panel ---- */
 .panel {
@@ -190,6 +191,16 @@ button { font: inherit; color: inherit; }
 .stat .fill.hot { background: var(--red); }
 .stat .val { flex: none; width: 9em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat-sub { font-size: 0.76em; color: var(--muted); margin: -0.2em 0 0 4.9em; }
+/* disk health rows (server details) */
+.disk-title { margin-top: 0.2em; }
+.disk { display: flex; align-items: center; gap: 0.5em; font-size: 0.82em; font-variant-numeric: tabular-nums; }
+.disk .dl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.disk .dv { flex: none; color: var(--muted); white-space: nowrap; }
+.disk .dv.warn { color: #ff9f0a; }
+.disk .dv.bad { color: var(--red); }
+.disk-sub { font-size: 0.76em; color: var(--muted); margin: -0.2em 0 0 1.4em; }
+.legend { display: flex; flex-direction: column; gap: 0.3em; margin-top: 0.2em; }
+.legend span { display: flex; align-items: center; gap: 0.5em; font-size: 12px; color: var(--muted); }
 .gpu { display: flex; flex-direction: column; gap: 0.3em; }
 .gpu-name { font-size: 0.82em; font-weight: 600; margin-top: 0.2em; }
 
@@ -231,10 +242,9 @@ button { font: inherit; color: inherit; }
 .help-link { align-self: flex-start; }
 
 /* ---- container disk bar: orange = the container, inside the blue = all space used on the guest's disk ---- */
-:root { --orange: #f57c00; --orange-text: #b84a00; }
-@media (prefers-color-scheme: dark) { :root { --orange: #ff8a24; --orange-text: #ffa04d; } }
+:root { --orange: #f57c00; }
+@media (prefers-color-scheme: dark) { :root { --orange: #ff8a24; } }
 .stat .fill { position: relative; }
 .stat .fill.has-inner { min-width: 3px; }
 .stat .inner { position: absolute; left: 0; top: 0; bottom: 0; min-width: 3px; max-width: 100%; background: var(--orange); border-radius: 99px; }
-.stat .val.orange { color: var(--orange-text); font-weight: 600; }
 .stat .bar-gap { flex: 1; min-width: 2em; }

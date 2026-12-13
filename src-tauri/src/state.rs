@@ -40,6 +40,14 @@ pub struct Labels {
     pub metric_cpu: String,
     pub metric_ram: String,
     pub metric_disk: String,
+    /// "{server}: check a disk"
+    pub notif_disk_warn: String,
+    /// "{server}: disk failing"
+    pub notif_disk_bad: String,
+    /// "{label}: {reasons}"
+    pub notif_disk_body: String,
+    /// reason code -> text with "{n}" ("pending" -> "{n} pending sectors")
+    pub disk_reasons: HashMap<String, String>,
 }
 
 impl Default for Labels {
@@ -56,6 +64,10 @@ impl Default for Labels {
             metric_cpu: "CPU".into(),
             metric_ram: "RAM".into(),
             metric_disk: "Disk".into(),
+            notif_disk_warn: "{server}: check a disk".into(),
+            notif_disk_bad: "{server}: disk failing".into(),
+            notif_disk_body: "{label}: {reasons}".into(),
+            disk_reasons: HashMap::new(),
         }
     }
 }
@@ -66,6 +78,8 @@ pub struct AppState {
     pub probe_cache: Mutex<ProbeCache>,
     /// Wakes the background refresh loop.
     pub wake: Notify,
+    /// Disk health readings per server (SMART, read at most every 6 hours) and the doorbell of its loop.
+    pub disk_cache: crate::disks::DiskCache,
     /// Wakes the resource alerts loop (settings saved).
     pub alerts_wake: Notify,
     /// Generation counter for the debounced "save Settings window size".

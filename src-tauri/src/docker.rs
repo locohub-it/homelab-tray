@@ -84,8 +84,6 @@ pub struct ContainerStats {
     pub mem_limit: f64,
     pub net_rx: Option<f64>,
     pub net_tx: Option<f64>,
-    pub blk_read: Option<f64>,
-    pub blk_write: Option<f64>,
     /// seconds since the container started (None if it is not running or the time is unknown)
     pub uptime: Option<i64>,
 }
@@ -127,22 +125,6 @@ pub fn parse_stats(v: &Value, uptime: Option<i64>) -> Option<ContainerStats> {
         any_net = true;
     }
 
-    let (mut rd, mut wr, mut any_blk) = (0.0, 0.0, false);
-    for e in v["blkio_stats"]["io_service_bytes_recursive"].as_array().into_iter().flatten() {
-        let val = num(&e["value"]).unwrap_or(0.0);
-        match e["op"].as_str().map(str::to_ascii_lowercase).as_deref() {
-            Some("read") => {
-                rd += val;
-                any_blk = true;
-            }
-            Some("write") => {
-                wr += val;
-                any_blk = true;
-            }
-            _ => {}
-        }
-    }
-
     Some(ContainerStats {
         cpu_pct,
         cpus,
@@ -150,8 +132,6 @@ pub fn parse_stats(v: &Value, uptime: Option<i64>) -> Option<ContainerStats> {
         mem_limit: num(&mem["limit"]).unwrap_or(0.0),
         net_rx: any_net.then_some(rx),
         net_tx: any_net.then_some(tx),
-        blk_read: any_blk.then_some(rd),
-        blk_write: any_blk.then_some(wr),
         uptime,
     })
 }
@@ -277,16 +257,13 @@ mod tests {
         assert!(!c[2].running && c[2].url.is_none());
     }
 
-    // cgroup v2 host: memory_stats.stats has inactive_file; networks on two interfaces; blkio lower-case ops.
+    // cgroup v2 host: memory_stats.stats has inactive_file; networks on two interfaces.
     const STATS_V2: &str = r#"{
       "read":"2024-05-01T12:00:00Z",
       "cpu_stats":{"cpu_usage":{"total_usage":2000000000},"system_cpu_usage":20000000000,"online_cpus":4},
       "precpu_stats":{"cpu_usage":{"total_usage":1900000000},"system_cpu_usage":19000000000,"online_cpus":4},
       "memory_stats":{"usage":300000000,"limit":1000000000,"stats":{"anon":100000000,"inactive_file":50000000,"file":150000000}},
-      "networks":{"eth0":{"rx_bytes":1000,"tx_bytes":500},"eth1":{"rx_bytes":24,"tx_bytes":12}},
-      "blkio_stats":{"io_service_bytes_recursive":[
-        {"major":8,"minor":0,"op":"read","value":4096},{"major":8,"minor":0,"op":"write","value":8192},
-        {"major":8,"minor":16,"op":"Read","value":1000},{"major":8,"minor":0,"op":"Total","value":99999}]}
+      "networks":{"eth0":{"rx_bytes":1000,"tx_bytes":500},"eth1":{"rx_bytes":24,"tx_bytes":12}}
     }"#;
 
     #[test]
@@ -298,24 +275,22 @@ mod tests {
         assert_eq!(s.mem_used, 250000000.0, "inactive_file is subtracted");
         assert_eq!(s.mem_limit, 1000000000.0);
         assert_eq!((s.net_rx, s.net_tx), (Some(1024.0), Some(512.0)));
-        assert_eq!((s.blk_read, s.blk_write), (Some(5096.0), Some(8192.0)), "case-insensitive, Total ignored");
         assert_eq!(s.uptime, Some(3600));
     }
 
     #[test]
-    fn parses_stats_cgroup_v1_with_null_blkio_and_no_network() {
+    fn parses_stats_cgroup_v1_and_no_network() {
         let v: Value = serde_json::from_str(
             r#"{"cpu_stats":{"cpu_usage":{"total_usage":500,"percpu_usage":[1,2]},"system_cpu_usage":2000},
                 "precpu_stats":{"cpu_usage":{"total_usage":0},"system_cpu_usage":0},
-                "memory_stats":{"usage":900,"limit":2000,"stats":{"cache":400}},
-                "blkio_stats":{"io_service_bytes_recursive":null}}"#,
+                "memory_stats":{"usage":900,"limit":2000,"stats":{"cache":400}}}"#,
         )
         .unwrap();
         let s = parse_stats(&v, None).unwrap();
         assert_eq!(s.cpu_pct, 0.0, "no previous sample yet");
         assert_eq!(s.cpus, 2, "falls back to percpu_usage length");
         assert_eq!(s.mem_used, 500.0, "cache is subtracted");
-        assert!(s.net_rx.is_none() && s.blk_read.is_none() && s.blk_write.is_none() && s.uptime.is_none());
+        assert!(s.net_rx.is_none() && s.uptime.is_none());
         assert!(parse_stats(&serde_json::from_str("[]").unwrap(), None).is_none());
         // memory without a cache entry: usage as it is; never negative
         let v: Value = serde_json::from_str(r#"{"memory_stats":{"usage":10,"limit":20,"stats":{"inactive_file":50}}}"#).unwrap();

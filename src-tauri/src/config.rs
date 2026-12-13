@@ -116,11 +116,13 @@ pub struct ExpertConfig {
     pub guest_power: bool,
     /// reboot / shut down of the Proxmox server itself
     pub node_power: bool,
+    /// SMART health of the physical disks (read-only, see `disks.rs`)
+    pub disk_health: bool,
 }
 
 impl Default for ExpertConfig {
     fn default() -> Self {
-        Self { enabled: false, guest_power: true, node_power: false }
+        Self { enabled: false, guest_power: true, node_power: false, disk_health: false }
     }
 }
 
@@ -130,6 +132,9 @@ impl ExpertConfig {
     }
     pub fn node_actions(&self) -> bool {
         self.enabled && self.node_power
+    }
+    pub fn disk_health_active(&self) -> bool {
+        self.enabled && self.disk_health
     }
 }
 
@@ -198,6 +203,10 @@ pub struct AppConfig {
     /// "auto" or a locale code (file name in src/locales).
     #[serde(default = "d_lang")]
     pub language: String,
+    /// Owned by the backend (not the Settings window): "<serverId>|<disk serial or path>" -> last level
+    /// we notified about ("ok" | "warn" | "bad" | "unknown"). Not carried over by an import.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub disk_health_seen: HashMap<String, String>,
     /// Unknown keys (e.g. `pinnedOrigin` from ProxmoxBar) are kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -242,7 +251,7 @@ impl AppConfig {
 
     /// Applies what the Settings window owns (servers, Docker readers, notifications, resource alerts, expert mode,
     /// refresh interval, terminal, language, text size, tray icon) on top of the stored config. Everything else (names, icons,
-    /// overrides, GPU readers, pin state and position, Settings window size) keeps the stored value, so a Settings window
+    /// overrides, GPU readers, pin state and position, Settings window size, disk health memory) keeps the stored value, so a Settings window
     /// that was open for a long time cannot overwrite changes made in the panel meanwhile.
     pub fn apply_settings(&self, incoming: &AppConfig) -> AppConfig {
         let mut c = self.clone();
@@ -337,6 +346,7 @@ pub fn load_and_migrate(path: &Path) -> AppConfig {
 /// Serializes the whole config for a backup file, token secrets included.
 pub fn export_json(cfg: &AppConfig) -> Result<String, String> {
     let mut c = cfg.clone();
+    c.disk_health_seen.clear(); // disk serials stay on this computer
     for s in &mut c.servers {
         s.has_secret = false;
         if s.token_secret.as_deref().map_or(false, str::is_empty) {
@@ -402,6 +412,7 @@ pub fn import_config(text: &str) -> Result<AppConfig, String> {
     let mut cfg = parse_config(text)?;
     cfg.pinned_origin = None;
     cfg.settings_size = None;
+    cfg.disk_health_seen.clear();
     cfg.extra.remove("pinnedOrigin");
     Ok(cfg)
 }
@@ -612,16 +623,41 @@ mod tests {
     #[test]
     fn expert_defaults_save_and_export() {
         let c = parse_config("{}").unwrap();
-        assert_eq!(c.expert, ExpertConfig { enabled: false, guest_power: true, node_power: false });
-        assert!(!c.expert.guest_actions() && !c.expert.node_actions());
+        assert_eq!(c.expert, ExpertConfig { enabled: false, guest_power: true, node_power: false, disk_health: false });
+        assert!(!c.expert.guest_actions() && !c.expert.node_actions() && !c.expert.disk_health_active());
         let c = parse_config(r#"{"expert":{"enabled":true,"nodePower":true}}"#).unwrap();
         assert!(c.expert.guest_actions() && c.expert.node_actions());
         let mut ui = c.clone();
-        ui.expert = ExpertConfig { enabled: true, guest_power: false, node_power: false };
+        ui.expert = ExpertConfig { enabled: true, guest_power: false, node_power: false, disk_health: true };
         let saved = c.apply_settings(&ui);
-        assert!(!saved.expert.guest_actions() && !saved.expert.node_actions());
+        assert!(!saved.expert.guest_actions() && !saved.expert.node_actions() && saved.expert.disk_health_active());
         let json = export_json(&saved).unwrap();
         assert!(json.contains("\"guestPower\": false"));
         assert_eq!(import_config(&json).unwrap().expert, saved.expert);
+    }
+
+    #[test]
+    fn disk_health_old_config_and_seen_map_is_kept() {
+        // an old config without the new fields loads, with the feature off
+        let c = parse_config(r#"{"expert":{"enabled":true,"guestPower":true}}"#).unwrap();
+        assert!(!c.expert.disk_health && !c.expert.disk_health_active());
+        assert!(c.disk_health_seen.is_empty());
+        // only active when expert mode AND the option are on
+        let c = parse_config(r#"{"expert":{"enabled":false,"diskHealth":true}}"#).unwrap();
+        assert!(c.expert.disk_health && !c.expert.disk_health_active());
+        // the Settings window cannot overwrite the remembered levels
+        let mut stored = parse_config(r#"{"diskHealthSeen":{"s1|SN1":"warn"}}"#).unwrap();
+        let mut ui = stored.clone();
+        ui.disk_health_seen.clear();
+        ui.expert.enabled = true;
+        ui.expert.disk_health = true;
+        let saved = stored.apply_settings(&ui);
+        assert_eq!(saved.disk_health_seen.get("s1|SN1").map(String::as_str), Some("warn"));
+        assert!(saved.expert.disk_health_active());
+        // written to the config file, but not exported
+        assert!(serde_json::to_string(&saved).unwrap().contains("diskHealthSeen"));
+        assert!(!export_json(&saved).unwrap().contains("diskHealthSeen"));
+        stored.disk_health_seen.clear();
+        assert!(!serde_json::to_string(&stored).unwrap().contains("diskHealthSeen"));
     }
 }

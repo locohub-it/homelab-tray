@@ -82,3 +82,22 @@ export function tempList(
     return { name, celsius: r.celsius, level };
   });
 }
+
+/** Reason codes the backend sends for a disk (see disks.rs); each has a "disks.reason.<code>" text. */
+export const DISK_REASONS = ["failed", "critical", "spare", "pending", "realloc", "uncorrectable", "media", "life"];
+
+/** "8 pending sectors" */
+export const diskReason = (r: { code: string; n: number | null }) => t(`disks.reason.${r.code}`, { n: r.n ?? "" });
+
+/** "SSD 477 GB", on a cluster "pve2 · SSD 477 GB". */
+/** Disk size as printed on the box (base 1000): 512110190592 -> "512 GB", 1000204886016 -> "1 TB". */
+export function diskSize(b: number): string {
+  const gb = b / 1e9;
+  return gb >= 1000 ? `${num(gb / 1000, 1)} TB` : `${num(gb, 0)} GB`;
+}
+
+export function diskLabel(d: { node: string | null; kind: string; size: number }): string {
+  const kind = d.kind === "ssd" || d.kind === "hdd" || d.kind === "usb" ? d.kind.toUpperCase() : d.kind === "nvme" ? "NVMe" : t("disks.kindUnknown");
+  const base = d.size > 0 ? `${kind} ${diskSize(d.size)}` : kind;
+  return d.node ? `${d.node} · ${base}` : base;
+}

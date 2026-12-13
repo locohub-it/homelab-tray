@@ -10,7 +10,6 @@
     inner = null,
     plain = false,
     bar = true,
-    valueClass = "",
     title = "",
   }: {
     label: string;
@@ -20,7 +19,6 @@
     inner?: number | null;
     plain?: boolean;
     bar?: boolean;
-    valueClass?: string;
     title?: string;
   } = $props();
   const clamp = (n: number) => Math.min(Math.max(Number.isFinite(n) ? n : 0, 0), 1);
@@ -42,6 +40,6 @@
   {:else}
     <span class="bar-gap"></span>
   {/if}
-  <span class="val {valueClass}">{value}</span>
+  <span class="val">{value}</span>
 </div>
 {#if sub}<div class="stat-sub">{sub}</div>{/if}

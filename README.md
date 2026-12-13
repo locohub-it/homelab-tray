@@ -21,7 +21,8 @@ _Pictures of version 0.2 (preview) with invented data._
 Features
 
 - One section per Proxmox server, one row per VM / LXC with a status dot; Docker containers are shown under the guest that runs Docker.
-- **Click a row** (or a server title) to expand live details, refreshed every 3 s while open: CPU, RAM, disk, uptime, network; for a server CPU, RAM and every storage. A guest with a GPU reader shows GPU load, VRAM, temperature and power. Docker containers work the same way: click the row to expand live CPU, RAM, network, disk I/O and uptime of that container, read through the same read-only Docker reader. Its **Disk** bar is nested: the bar is the disk of the machine the container runs in (LXC only; for a VM only the container size is shown), the blue part is everything used on that disk and the orange part inside it is this container (image and its own files). Images shared by several containers are counted in each of them, and volumes are not counted. It is read once when the row is opened. A server with a temperature reader also lists its temperatures.
+- **Click a row** (or a server title) to expand live details, refreshed every 3 s while open: CPU, RAM, disk, uptime, network; for a server CPU, RAM and every storage. A guest with a GPU reader shows GPU load, VRAM, temperature and power. Docker containers work the same way: click the row to expand live CPU, RAM, network and uptime of that container, read through the same read-only Docker reader. Its **Disk** bar is nested: the bar is the disk of the machine the container runs in (LXC only; for a VM only the container size is shown), the blue part is everything used on that disk and the orange part inside it is this container (image and its own files). Images shared by several containers are counted in each of them, and volumes are not counted. It is read once when the row is opened. A server with a temperature reader also lists its temperatures.
+- **Disk health (SMART)**, an option of expert mode: an expanded server lists its physical disks (SSD / HDD / NVMe) with a green, yellow or red dot, the life left and the reasons (for example pending sectors). The read-only API key is enough. The disks are read at most every 6 hours (reading can wake a sleeping hard disk), and you get a notification when a disk gets worse.
 - Hover a row to see its IP (or port, for Docker containers) and the small arrow that opens its web page (the app probes common ports; you can override URLs and IPs). The arrow is the same on VMs, LXC and Docker containers; clicking the row itself only shows or hides details.
 - **Right click** opens a native menu: open the page / Proxmox, copy the IP, connect via SSH (servers, LXC and Docker containers inside an LXC), Customize (name, icon, URL, IP, GPU reader).
 - **Notifications** when a running VM / LXC / container stops or a server stops answering (once per event). The row gets a red dot and the tray icon shows a badge until everything runs again. Hover an unreachable server to read the exact error.
@@ -94,16 +95,16 @@ curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras
 
 Put that URL in **Settings > Servers > Temperature reader URL** (the **How to install** button next to it shows the command). Expanding the server then lists the temperatures; a value turns orange near the sensor's critical limit and red above its maximum. Like the other readers it has no authentication: keep it on a trusted network.
 
-## Expert mode (optional power commands)
+## Expert mode (optional extra features)
 
-By default the app only reads. **Settings > Expert > Enable expert mode** adds, on the right-click menu:
+By default the app only reads. **Settings > Expert > Enable expert mode** unlocks extra features; the ones that change your servers always ask for confirmation. The **disk health** option only reads and works with the read-only token (see Features). The **power commands** below add, on the right-click menu:
 
 - on a VM / LXC: **Start** (stopped) or **Shut down**, **Reboot**, **Force stop** (running);
 - on a server header (if enabled): **Reboot server…** and **Shut down server…** (a server that is shut down cannot be turned on again from the app).
 
 You choose which of the two groups is active. Every command asks for confirmation first, and a guest or server you stop this way does not trigger a "went down" notification.
 
-The read-only token cannot do this, so you must grant it extra rights. Run in the Proxmox shell (use your own token ID if it differs):
+The read-only token cannot do the power commands, so you must grant it extra rights. Run in the Proxmox shell (use your own token ID if it differs):
 
 ```sh
 pveum role add HomeLabTrayPower --privs "VM.PowerMgmt Sys.PowerMgmt"

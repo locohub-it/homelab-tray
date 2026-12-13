@@ -13,6 +13,7 @@
   import Icon from "./Icon.svelte";
   import Dot from "./Dot.svelte";
   import Stats from "./Stats.svelte";
+  import { DISK_REASONS } from "./fmt";
   import type { ContainerDisk, ContainerRow, GuestRow, LiveData, Section } from "./types";
 
   const scale = $derived(Math.min(Math.max(app.config?.textScale ?? 1.2, 0.8), 1.8));
@@ -184,6 +185,10 @@
       metricCpu: t("stats.cpu"),
       metricRam: t("stats.ram"),
       metricDisk: t("stats.disk"),
+      notifDiskWarn: t("notif.diskWarn", { server: "{server}" }),
+      notifDiskBad: t("notif.diskBad", { server: "{server}" }),
+      notifDiskBody: t("notif.diskBody", { label: "{label}", reasons: "{reasons}" }),
+      diskReasons: Object.fromEntries(DISK_REASONS.map((c) => [c, t(`disks.reason.${c}`, { n: "{n}" })])),
     });
   });
 

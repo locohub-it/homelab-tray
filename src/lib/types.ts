@@ -30,6 +30,8 @@ export interface ExpertConfig {
   enabled: boolean;
   guestPower: boolean;
   nodePower: boolean;
+  /** SMART health of the physical disks (read-only) */
+  diskHealth: boolean;
 }
 
 export interface PowerPerms {
@@ -58,6 +60,8 @@ export interface AppConfig {
   pinnedOrigin?: { x: number; y: number } | null;
   menuBarIcon: "rack" | "stack" | "drive" | "chip" | "home" | "cube" | "pulse" | "cloud" | string;
   language: string;
+  /** owned by the backend: last disk level notified, per disk (the Settings window never changes it) */
+  diskHealthSeen?: Record<string, string>;
   [extra: string]: unknown;
 }
 
@@ -148,8 +152,6 @@ export interface ContainerStats {
   memLimit: number;
   netRx: number | null;
   netTx: number | null;
-  blkRead: number | null;
-  blkWrite: number | null;
   uptime: number | null;
 }
 
@@ -176,6 +178,34 @@ export interface LiveData {
   gpus: GpuInfo[] | null;
   container: ContainerStats | null;
   temps: TempInfo[] | null;
+  /** servers only: null = the option is off */
+  disks: DisksLive | null;
+}
+
+export type DiskLevel = "ok" | "warn" | "bad" | "unknown";
+
+export interface DiskReason {
+  code: string;
+  n: number | null;
+}
+
+export interface DiskItem {
+  label: string;
+  /** cluster only: the Proxmox node the disk sits in */
+  node: string | null;
+  kind: "ssd" | "hdd" | "nvme" | "usb" | "unknown";
+  size: number;
+  model: string;
+  hours: number | null;
+  lifeLeft: number | null;
+  level: DiskLevel;
+  reasons: DiskReason[];
+}
+
+export interface DisksLive {
+  items: DiskItem[];
+  /** set when the disks could not be read (e.g. "auth", "http:500") */
+  error: string | null;
 }
 
 export interface TerminalInfo {

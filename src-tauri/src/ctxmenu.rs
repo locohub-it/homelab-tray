@@ -312,7 +312,7 @@ mod tests {
 
     fn expert_cfg(guest: bool, node: bool, enabled: bool) -> AppConfig {
         let mut c = cfg();
-        c.expert = crate::config::ExpertConfig { enabled, guest_power: guest, node_power: node };
+        c.expert = crate::config::ExpertConfig { enabled, guest_power: guest, node_power: node, disk_health: false };
         c.names.insert("s1/101".into(), "Jellyfin".into());
         c
     }
