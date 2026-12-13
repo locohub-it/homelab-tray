@@ -1,4 +1,5 @@
-//! Read-only Proxmox VE API client (API token, pinned certificate).
+//! Proxmox VE API client (API token, pinned certificate). Read-only, except `post` which is only
+//! used by the opt-in expert mode (power commands, see `power.rs`).
 
 use crate::arp;
 use crate::config::ServerConfig;
@@ -97,6 +98,29 @@ pub fn mac_from_net(s: &str) -> Option<String> {
     })
 }
 
+/// application/x-www-form-urlencoded body.
+pub fn form_body(form: &[(&str, &str)]) -> String {
+    fn enc(s: &str) -> String {
+        let mut o = String::new();
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                o.push(b as char);
+            } else {
+                o.push_str(&format!("%{b:02X}"));
+            }
+        }
+        o
+    }
+    form.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
+}
+
+/// "message" of a Proxmox error body ({"data":null,"message":"VM is locked\n"}), if there is one.
+fn error_message(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let m = v.get("message")?.as_str()?.trim();
+    if m.is_empty() { None } else { Some(m.chars().take(300).collect()) }
+}
+
 pub struct ProxmoxClient {
     server: ServerConfig,
     secret: Option<String>,
@@ -186,6 +210,41 @@ impl ProxmoxClient {
         }
         let v: Value = serde_json::from_str(&body).map_err(|_| PveError::BadData)?;
         v.get("data").cloned().ok_or(PveError::BadData)
+    }
+
+    /// Authenticated POST with a form body (API tokens need no CSRF token); returns "data" (a task id).
+    /// On an error status the text of the server message, if any, is available through `last_detail`.
+    pub async fn post(&self, path: &str, form: &[(&str, &str)]) -> Result<Value, PveError> {
+        if !self.has_token() {
+            return Err(PveError::NoToken);
+        }
+        let secret = self.secret.as_deref().unwrap_or_default();
+        let req = self
+            .client
+            .http
+            .post(format!("{}{}", self.base, path))
+            .header("Authorization", format!("PVEAPIToken={}={}", self.server.token_id.trim(), secret))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(form_body(form));
+        match req.send().await {
+            Ok(r) => {
+                let code = r.status().as_u16();
+                let body = r.text().await.unwrap_or_default();
+                if code == 401 || code == 403 {
+                    return Err(PveError::Auth(code));
+                }
+                if !(200..300).contains(&code) {
+                    *self.last_error.lock().unwrap() = error_message(&body);
+                    return Err(PveError::Http(code));
+                }
+                let v: Value = serde_json::from_str(&body).map_err(|_| PveError::BadData)?;
+                Ok(v.get("data").cloned().unwrap_or(Value::Null))
+            }
+            Err(e) => {
+                *self.last_error.lock().unwrap() = Some(error_chain(&e));
+                Err(if self.client.mismatch() { PveError::CertChanged } else { PveError::Unreachable })
+            }
+        }
     }
 
     /// Number of nodes the token can see (used by "Test connection").
@@ -316,6 +375,15 @@ mod tests {
         assert_eq!(ipv4("127.0.0.1/8"), None);
         assert_eq!(ipv4("169.254.1.1/16"), None);
         assert_eq!(ipv4("fe80::1/64"), None);
+    }
+
+    #[test]
+    fn form_encoding_and_error_message() {
+        assert_eq!(form_body(&[("command", "reboot")]), "command=reboot");
+        assert_eq!(form_body(&[("a b", "x&y=z")]), "a%20b=x%26y%3Dz");
+        assert_eq!(form_body(&[]), "");
+        assert_eq!(error_message(r#"{"data":null,"message":"VM 100 is locked\n"}"#).as_deref(), Some("VM 100 is locked"));
+        assert_eq!(error_message("not json"), None);
     }
 
     #[test]

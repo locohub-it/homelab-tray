@@ -13,7 +13,8 @@
   import Icon from "./Icon.svelte";
   import Dot from "./Dot.svelte";
   import Stats from "./Stats.svelte";
-  import type { ContainerRow, GuestRow, LiveData, Section } from "./types";
+  import { DISK_REASONS } from "./fmt";
+  import type { ContainerDisk, ContainerRow, GuestRow, LiveData, Section } from "./types";
 
   const scale = $derived(Math.min(Math.max(app.config?.textScale ?? 1.2, 0.8), 1.8));
   const pinned = $derived(app.config?.pinned ?? false);
@@ -28,9 +29,34 @@
   let live = $state<Record<string, LiveData>>({});
   let visible = $state(false);
 
+  // Container size + guest disk: asked once each time a running container row is opened (not polled).
+  let disk = $state<Record<string, ContainerDisk>>({});
+  const diskTurn: Record<string, number> = {};
+
   function toggle(id: string) {
     expanded[id] = !expanded[id];
-    if (!expanded[id]) delete live[id];
+    if (!expanded[id]) {
+      delete live[id];
+      delete disk[id];
+      diskTurn[id] = (diskTurn[id] ?? 0) + 1; // a late answer for the old opening is ignored
+    }
+  }
+
+  function toggleContainer(key: string, c: ContainerRow) {
+    toggle(key);
+    if (!expanded[key]) return;
+    if (!c.running) {
+      // Nothing to ask: if it starts while open, the disk row stays hidden instead of loading forever.
+      disk[key] = { size: null, guestUsed: null, guestTotal: null };
+      return;
+    }
+    const turn = (diskTurn[key] = (diskTurn[key] ?? 0) + 1);
+    api
+      .getContainerDisk(key)
+      .catch(() => ({ size: null, guestUsed: null, guestTotal: null }) as ContainerDisk)
+      .then((d) => {
+        if (expanded[key] && diskTurn[key] === turn) disk[key] = d;
+      });
   }
 
   $effect(() => {
@@ -86,6 +112,10 @@
     ].join("\n");
   }
 
+  function containerTitle(c: ContainerRow): string {
+    return [c.name, "Docker", containerDetail(c) || t("panel.noPort"), t("panel.clickDetails")].join("\n");
+  }
+
   function containerDetail(c: ContainerRow): string {
     if (!c.url) return "";
     try {
@@ -94,6 +124,22 @@
     } catch {
       return "";
     }
+  }
+
+  /** Texts of the expert mode commands (only used when the backend adds those menu items). */
+  function powerTexts(): Record<string, string> {
+    const out: Record<string, string> = {
+      "guests.one": t("power.guests.one"),
+      "guests.many": t("power.guests.many", { count: "{count}" }),
+      cancel: t("power.cancel"),
+      forbidden: t("power.forbidden", { action: "{action}" }),
+      failed: t("power.failed", { action: "{action}", error: "{error}" }),
+      errorTitle: t("app.name"),
+    };
+    for (const a of ["start", "shutdown", "reboot", "stop", "nodeReboot", "nodeShutdown"]) {
+      for (const part of ["menu", "title", "body", "doing"]) out[`${a}.${part}`] = t(`power.${a}.${part}`, { name: "{name}" });
+    }
+    return out;
   }
 
   // ---- right click: native menu built by the backend, texts translated here
@@ -107,6 +153,7 @@
         copyIp: t("ctx.copyIp"),
         ssh: t("ctx.ssh"),
         customize: t("ctx.customize"),
+        power: powerTexts(),
       })
       .catch(() => {});
   }
@@ -133,6 +180,15 @@
       notifServerError: t("notif.serverError", { server: "{server}", error: "{error}" }),
       notifGone: t("notif.gone"),
       errorTitle: t("app.name"),
+      notifResourceTitle: t("notif.resourceTitle", { name: "{name}", metric: "{metric}", value: "{value}" }),
+      notifResourceBody: t("notif.resourceBody", { server: "{server}", limit: "{limit}", minutes: "{minutes}" }),
+      metricCpu: t("stats.cpu"),
+      metricRam: t("stats.ram"),
+      metricDisk: t("stats.disk"),
+      notifDiskWarn: t("notif.diskWarn", { server: "{server}" }),
+      notifDiskBad: t("notif.diskBad", { server: "{server}" }),
+      notifDiskBody: t("notif.diskBody", { label: "{label}", reasons: "{reasons}" }),
+      diskReasons: Object.fromEntries(DISK_REASONS.map((c) => [c, t(`disks.reason.${c}`, { n: "{n}" })])),
     });
   });
 
@@ -254,14 +310,14 @@
       {/if}
       {#each r.containers ?? [] as c (c.id)}
         {@const key = `docker:${c.dockerHost}/${c.name}`}
+        {@const ckey = `c:${r.id}|${c.id}`}
         <div
           class="row sub-row"
-          class:disabled={!c.url}
           role="button"
           tabindex="0"
-          title={`${c.name}\nDocker\n${containerDetail(c) || t("panel.noPort")}`}
-          onclick={() => open(c.url)}
-          onkeydown={(e) => keyAct(e, () => open(c.url))}
+          title={containerTitle(c)}
+          onclick={() => toggleContainer(ckey, c)}
+          onkeydown={(e) => keyAct(e, () => toggleContainer(ckey, c))}
           oncontextmenu={(e) => ctx(e, "container", c.id, r.id)}
         >
           <Icon name={TYPE_ICON.docker} size={11} class="muted" />
@@ -269,8 +325,26 @@
           <span class="name small">{displayName(key, c.name)}</span>
           <span class="spacer"></span>
           {#if containerDetail(c)}<span class="ip">{containerDetail(c)}</span>{/if}
-          <Dot color={c.running ? "green" : flagged.has(`c:${r.id}|${c.id}`) ? "red" : "gray"} size={0.5} />
+          {#if c.url}
+            <button
+              class="go icon-btn"
+              title={t("panel.open", { url: c.url })}
+              onclick={(e) => {
+                e.stopPropagation();
+                open(c.url);
+              }}
+            >
+              <ExternalLink size={13} />
+            </button>
+          {:else}
+            <!-- keeps the IP / port text and the dot aligned with rows that have the button -->
+            <span class="go icon-btn ph" aria-hidden="true"><ExternalLink size={13} /></span>
+          {/if}
+          <Dot color={c.running ? "green" : flagged.has(ckey) ? "red" : "gray"} size={0.5} />
         </div>
+        {#if expanded[ckey]}
+          <Stats kind="container" running={c.running} data={live[ckey]} disk={disk[ckey]} />
+        {/if}
       {/each}
       {#if r.dockerError}
         <p class="err sub-err">{errText(r.dockerError)}</p>

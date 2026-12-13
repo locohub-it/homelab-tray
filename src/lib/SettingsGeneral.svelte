@@ -7,6 +7,16 @@
 
   let { draft = $bindable(), onimported }: { draft: AppConfig; onimported: (c: AppConfig) => void } = $props();
 
+  const REFRESH_CHOICES = [60, 300, 900, 1800, 3600];
+  const ALERT_MINUTES = [5, 10, 15, 30];
+
+  /** Keeps a percentage input inside 50..99 (the backend clamps again). */
+  function setPct(k: "cpu" | "ram" | "disk", el: HTMLInputElement) {
+    const v = Math.min(99, Math.max(50, Math.round(Number(el.value) || 90)));
+    draft.resourceAlerts[k] = v;
+    el.value = String(v);
+  }
+
   let launchOn = $state(false);
   let launchMsg = $state("");
   let terminals = $state<TerminalInfo[]>([]);
@@ -85,36 +95,91 @@
 </script>
 
 <div class="form">
-  <label class="check">
-    <input type="checkbox" bind:checked={draft.notifications} />
-    <span>{t("general.notifications")}</span>
-  </label>
+  <fieldset class="box">
+    <legend>{t("general.boxNotifications")}</legend>
+    <label class="check">
+      <input type="checkbox" bind:checked={draft.notifications} />
+      <span>{t("general.notifications")}</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={draft.resourceAlerts.enabled} />
+      <span>{t("general.alerts")}</span>
+    </label>
+    {#if draft.resourceAlerts.enabled}
+      <div class="subform">
+        {#each [["cpu", "general.alertCpu"], ["ram", "general.alertRam"], ["disk", "general.alertDisk"]] as [k, label] (k)}
+          <div class="field">
+            <label for="al-{k}">{t(label)}</label>
+            <input
+              id="al-{k}"
+              class="num"
+              type="number"
+              min="50"
+              max="99"
+              step="1"
+              value={draft.resourceAlerts[k as "cpu" | "ram" | "disk"]}
+              onchange={(e) => setPct(k as "cpu" | "ram" | "disk", e.currentTarget)}
+            />
+            <span class="unit">%</span>
+          </div>
+        {/each}
+        <div class="field">
+          <label for="al-min">{t("general.alertFor")}</label>
+          <select id="al-min" bind:value={draft.resourceAlerts.minutes}>
+            {#each ALERT_MINUTES as m}
+              <option value={m}>{t("general.alertMinutes", { n: m })}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
+      <p class="note">{t("general.alertsNote")}</p>
+    {/if}
+  </fieldset>
 
-  <label class="check">
-    <input type="checkbox" checked={launchOn} onchange={(e) => setLaunch(e.currentTarget.checked)} />
-    <span>{t("general.launchAtLogin")}</span>
-  </label>
-  {#if launchMsg}<p class="note bad">{launchMsg}</p>{/if}
+  <fieldset class="box">
+    <legend>{t("general.boxUpdates")}</legend>
+    <div class="field">
+      <label for="refresh">{t("general.refresh")}</label>
+      <select id="refresh" bind:value={draft.refreshSeconds}>
+        {#each REFRESH_CHOICES as s}
+          <option value={s}>{t(`general.refresh.${s}`)}</option>
+        {/each}
+      </select>
+    </div>
+    <p class="note">{t("general.refreshNote")}</p>
+  </fieldset>
 
-  <div class="field">
-    <label for="terminal">{t("general.terminal")}</label>
-    <select id="terminal" bind:value={draft.terminalApp} disabled={terminals.length === 0}>
-      {#each terminals as x (x.id)}
-        <option value={x.id}>{x.name}</option>
-      {/each}
-    </select>
-  </div>
-  {#if terminalsLoaded && terminals.length === 0}<p class="note bad">{t("general.terminalNone")}</p>{/if}
+  <fieldset class="box">
+    <legend>{t("general.boxStartup")}</legend>
+    <label class="check">
+      <input type="checkbox" checked={launchOn} onchange={(e) => setLaunch(e.currentTarget.checked)} />
+      <span>{t("general.launchAtLogin")}</span>
+    </label>
+    {#if launchMsg}<p class="note bad">{launchMsg}</p>{/if}
+  </fieldset>
 
-  <div class="field">
-    <label for="lang">{t("general.language")}</label>
-    <select id="lang" bind:value={draft.language}>
-      <option value="auto">{t("general.languageAuto")}</option>
-      {#each languages as l}
-        <option value={l.code}>{l.name}</option>
-      {/each}
-    </select>
-  </div>
+  <fieldset class="box">
+    <legend>{t("general.boxTerminalLanguage")}</legend>
+    <div class="field">
+      <label for="terminal">{t("general.terminal")}</label>
+      <select id="terminal" bind:value={draft.terminalApp} disabled={terminals.length === 0}>
+        {#each terminals as x (x.id)}
+          <option value={x.id}>{x.name}</option>
+        {/each}
+      </select>
+    </div>
+    {#if terminalsLoaded && terminals.length === 0}<p class="note bad">{t("general.terminalNone")}</p>{/if}
+
+    <div class="field">
+      <label for="lang">{t("general.language")}</label>
+      <select id="lang" bind:value={draft.language}>
+        <option value="auto">{t("general.languageAuto")}</option>
+        {#each languages as l}
+          <option value={l.code}>{l.name}</option>
+        {/each}
+      </select>
+    </div>
+  </fieldset>
 
   <fieldset class="box">
     <legend>{t("general.configuration")}</legend>

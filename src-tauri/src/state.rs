@@ -33,6 +33,21 @@ pub struct Labels {
     pub notif_gone: String,
     /// title of error notifications ("SSH")
     pub error_title: String,
+    /// "{name}: {metric} at {value}%"
+    pub notif_resource_title: String,
+    /// "Server: {server} · above {limit}% for {minutes} min"
+    pub notif_resource_body: String,
+    pub metric_cpu: String,
+    pub metric_ram: String,
+    pub metric_disk: String,
+    /// "{server}: check a disk"
+    pub notif_disk_warn: String,
+    /// "{server}: disk failing"
+    pub notif_disk_bad: String,
+    /// "{label}: {reasons}"
+    pub notif_disk_body: String,
+    /// reason code -> text with "{n}" ("pending" -> "{n} pending sectors")
+    pub disk_reasons: HashMap<String, String>,
 }
 
 impl Default for Labels {
@@ -44,6 +59,15 @@ impl Default for Labels {
             notif_server_error: "Server: {server} — {error}".into(),
             notif_gone: "No longer in the list".into(),
             error_title: "HomeLab Tray".into(),
+            notif_resource_title: "{name}: {metric} at {value}%".into(),
+            notif_resource_body: "Server: {server} · above {limit}% for {minutes} min".into(),
+            metric_cpu: "CPU".into(),
+            metric_ram: "RAM".into(),
+            metric_disk: "Disk".into(),
+            notif_disk_warn: "{server}: check a disk".into(),
+            notif_disk_bad: "{server}: disk failing".into(),
+            notif_disk_body: "{label}: {reasons}".into(),
+            disk_reasons: HashMap::new(),
         }
     }
 }
@@ -54,6 +78,12 @@ pub struct AppState {
     pub probe_cache: Mutex<ProbeCache>,
     /// Wakes the background refresh loop.
     pub wake: Notify,
+    /// Disk health readings per server (SMART, read at most every 6 hours) and the doorbell of its loop.
+    pub disk_cache: crate::disks::DiskCache,
+    /// Wakes the resource alerts loop (settings saved).
+    pub alerts_wake: Notify,
+    /// Generation counter for the debounced "save Settings window size".
+    pub settings_size_gen: AtomicU64,
     pub pinned: AtomicBool,
     pub panel_visible: AtomicBool,
     pub last_refresh: Mutex<Option<Instant>>,
@@ -69,6 +99,8 @@ pub struct AppState {
     pub labels: Mutex<Labels>,
     /// Menu item id -> action of the context menu currently shown.
     pub ctx_actions: Mutex<HashMap<String, CtxAction>>,
+    /// Expert mode texts sent with the context menu that is currently shown.
+    pub ctx_power_texts: Mutex<HashMap<String, String>>,
     /// While a native context menu is open the panel must not hide when it loses focus.
     pub ctx_until: Mutex<Option<Instant>>,
     pub customize_target: Mutex<Option<CustomizeTarget>>,

@@ -38,6 +38,8 @@ fn store_config(app: &AppHandle, cfg: &AppConfig) -> Result<(), String> {
     panel::update_tray(app);
     let _ = app.emit("config-changed", ());
     request_refresh(app, true);
+    app.state::<AppState>().alerts_wake.notify_one();
+    app.state::<AppState>().disk_cache.wake.notify_one(); // the disk loop reads what is missing (or goes idle)
     Ok(())
 }
 
@@ -112,7 +114,7 @@ pub fn spawn_refresh_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             run_refresh(&app).await;
-            let secs = load_config(&app).refresh_seconds.max(300) as u64;
+            let secs = config::snap_refresh(load_config(&app).refresh_seconds) as u64;
             let st = app.state::<AppState>();
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
@@ -134,6 +136,9 @@ pub fn get_config(app: AppHandle) -> AppConfig {
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     let previous = load_config(&app);
     let cfg = previous.apply_settings(&config);
+    if cfg.servers != previous.servers || cfg.expert.disk_health_active() != previous.expert.disk_health_active() {
+        app.state::<AppState>().disk_cache.clear(); // other servers / option just switched on: read again
+    }
     if cfg.servers != previous.servers || cfg.docker_hosts != previous.docker_hosts {
         // Removed servers must not produce "went down" notifications.
         *app.state::<AppState>().detector.lock().unwrap() = Default::default();
@@ -159,6 +164,7 @@ pub fn import_config_from_file(app: AppHandle, path: String) -> Result<AppConfig
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let cfg = config::import_config(&text)?;
     *app.state::<AppState>().detector.lock().unwrap() = Default::default();
+    app.state::<AppState>().disk_cache.clear();
     store_config(&app, &cfg)?;
     Ok(cfg.redacted())
 }
@@ -275,6 +281,8 @@ pub fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
 
 #[tauri::command]
 pub fn refresh_now(app: AppHandle) {
+    // The Refresh button also reads the disks again (the panel asks for them on its next tick).
+    app.state::<AppState>().disk_cache.clear();
     request_refresh(&app, true);
 }
 
@@ -283,7 +291,17 @@ pub fn refresh_now(app: AppHandle) {
 pub async fn get_live(app: AppHandle, ids: Vec<String>) -> HashMap<String, LiveData> {
     let cfg = load_config(&app);
     let snap = app.state::<AppState>().snapshot.lock().unwrap().clone();
-    stats::fetch_live(&cfg, &snap, ids).await
+    let st = app.state::<AppState>();
+    stats::fetch_live(&cfg, &snap, ids, &st.disk_cache).await
+}
+
+/// Size of one Docker container and the disk of its guest. Asked once when a container row is opened
+/// (not part of `get_live`, which polls every 3 s). `id` = "c:<guestId>|<dockerHost>/<containerName>".
+#[tauri::command]
+pub async fn get_container_disk(app: AppHandle, id: String) -> stats::ContainerDisk {
+    let cfg = load_config(&app);
+    let snap = app.state::<AppState>().snapshot.lock().unwrap().clone();
+    stats::fetch_container_disk(&cfg, &snap, &id).await
 }
 
 /// Connects once and returns the SHA-256 fingerprint of the server certificate (trust on first use:
@@ -307,6 +325,12 @@ pub async fn test_connection(app: AppHandle, server: ServerConfig) -> Result<usi
         .or_else(|| previous.server(&server.id).and_then(|p| p.token_secret.clone()));
     let client = ProxmoxClient::new(&server, secret, true).map_err(|e| e.code())?;
     client.check().await.map_err(|e| e.code())
+}
+
+/// Expert mode: may this token start / stop guests and reboot / shut down the node? (read-only check)
+#[tauri::command]
+pub async fn check_power_permissions(app: AppHandle, server_id: String) -> Result<crate::power::PowerPerms, String> {
+    crate::power::check_permissions(&app, &server_id).await
 }
 
 // ---- SSH / terminals ---------------------------------------------------------------------------
@@ -400,6 +424,15 @@ pub struct BackendLabels {
     pub notif_server_error: String,
     pub notif_gone: String,
     pub error_title: String,
+    pub notif_resource_title: String,
+    pub notif_resource_body: String,
+    pub metric_cpu: String,
+    pub metric_ram: String,
+    pub metric_disk: String,
+    pub notif_disk_warn: String,
+    pub notif_disk_bad: String,
+    pub notif_disk_body: String,
+    pub disk_reasons: HashMap<String, String>,
 }
 
 /// The UI owns the translations: it pushes the tray menu and notification texts here.
@@ -418,6 +451,15 @@ pub fn set_labels(state: State<'_, AppState>, labels: BackendLabels) {
         notif_server_error: labels.notif_server_error,
         notif_gone: labels.notif_gone,
         error_title: labels.error_title,
+        notif_resource_title: labels.notif_resource_title,
+        notif_resource_body: labels.notif_resource_body,
+        metric_cpu: labels.metric_cpu,
+        metric_ram: labels.metric_ram,
+        metric_disk: labels.metric_disk,
+        notif_disk_warn: labels.notif_disk_warn,
+        notif_disk_bad: labels.notif_disk_bad,
+        notif_disk_body: labels.notif_disk_body,
+        disk_reasons: labels.disk_reasons,
     };
 }
 

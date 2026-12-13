@@ -6,6 +6,8 @@ export interface ServerConfig {
   fingerprint: string;
   tokenSecret?: string | null;
   sshUser?: string | null;
+  /** optional temperature reader (extras/temp-reader) on the Proxmox host */
+  tempReaderUrl?: string | null;
   /** Set by the backend: a secret is stored (the secret itself never reaches the UI). */
   hasSecret?: boolean;
 }
@@ -16,12 +18,37 @@ export interface DockerHostConfig {
   attachTo: string;
 }
 
+export interface ResourceAlerts {
+  enabled: boolean;
+  cpu: number;
+  ram: number;
+  disk: number;
+  minutes: number;
+}
+
+export interface ExpertConfig {
+  enabled: boolean;
+  guestPower: boolean;
+  nodePower: boolean;
+  /** SMART health of the physical disks (read-only) */
+  diskHealth: boolean;
+}
+
+export interface PowerPerms {
+  guest: boolean;
+  node: boolean;
+}
+
 export interface AppConfig {
   servers: ServerConfig[];
   dockerHosts: DockerHostConfig[];
   urlOverrides: Record<string, string>;
   ipOverrides: Record<string, string>;
   refreshSeconds: number;
+  resourceAlerts: ResourceAlerts;
+  expert: ExpertConfig;
+  /** logical size of the Settings window (set by the backend when the user resizes it) */
+  settingsSize?: { w: number; h: number } | null;
   names: Record<string, string>;
   icons: Record<string, string>;
   textScale: number;
@@ -31,8 +58,10 @@ export interface AppConfig {
   /** id of the terminal used for SSH (see list_terminals); empty = first installed */
   terminalApp: string;
   pinnedOrigin?: { x: number; y: number } | null;
-  menuBarIcon: "rack" | "stack" | "drive" | string;
+  menuBarIcon: "rack" | "stack" | "drive" | "chip" | "home" | "cube" | "pulse" | "cloud" | string;
   language: string;
+  /** owned by the backend: last disk level notified, per disk (the Settings window never changes it) */
+  diskHealthSeen?: Record<string, string>;
   [extra: string]: unknown;
 }
 
@@ -115,12 +144,68 @@ export interface GpuInfo {
   powerLimitW: number | null;
 }
 
+export interface ContainerStats {
+  /** like `docker stats`: 100 = one full core */
+  cpuPct: number;
+  cpus: number;
+  memUsed: number;
+  memLimit: number;
+  netRx: number | null;
+  netTx: number | null;
+  uptime: number | null;
+}
+
+export interface TempInfo {
+  chip: string;
+  label: string;
+  celsius: number;
+  max: number | null;
+  crit: number | null;
+}
+
+/** Size of a container (image + own files, no volumes) and the disk of the guest it runs in. */
+export interface ContainerDisk {
+  size: number | null;
+  guestUsed: number | null;
+  guestTotal: number | null;
+}
+
 export interface LiveData {
   guest: GuestStats | null;
   node: NodeStats | null;
   storages: StorageStat[] | null;
   gpuConfigured: boolean;
   gpus: GpuInfo[] | null;
+  container: ContainerStats | null;
+  temps: TempInfo[] | null;
+  /** servers only: null = the option is off */
+  disks: DisksLive | null;
+}
+
+export type DiskLevel = "ok" | "warn" | "bad" | "unknown";
+
+export interface DiskReason {
+  code: string;
+  n: number | null;
+}
+
+export interface DiskItem {
+  label: string;
+  /** cluster only: the Proxmox node the disk sits in */
+  node: string | null;
+  kind: "ssd" | "hdd" | "nvme" | "usb" | "unknown";
+  size: number;
+  model: string;
+  hours: number | null;
+  lifeLeft: number | null;
+  level: DiskLevel;
+  reasons: DiskReason[];
+}
+
+export interface DisksLive {
+  items: DiskItem[];
+  /** set when the disks could not be read (e.g. "auth", "http:500") */
+  error: string | null;
 }
 
 export interface TerminalInfo {

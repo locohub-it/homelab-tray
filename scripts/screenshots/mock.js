@@ -39,11 +39,11 @@
     servers: [server(0), server(1)], dockerHosts: [{ name: "docker", url: "http://192.168.1.31:2375", attachTo: "pve2/200" }],
     urlOverrides: {}, ipOverrides: {}, names: {}, icons: { "pve2/200": "layers" }, gpuMonitors: { "pve2/201": "http://192.168.1.32:9401" },
     refreshSeconds: 300, resourceAlerts: { enabled: true, cpu: 90, ram: 90, disk: 90, minutes: 10 },
-    expert: { enabled: true, guestPower: true, nodePower: false }, textScale: 1.2, notifications: true, pinned: false,
+    expert: { enabled: true, guestPower: true, nodePower: false, diskHealth: true }, textScale: 1.2, notifications: true, pinned: false,
     terminalApp: "", menuBarIcon: "rack", language: q.get("lang") || "en",
   };
 
-  const empty = { guest: null, node: null, storages: null, gpuConfigured: false, gpus: null, container: null, temps: null };
+  const empty = { guest: null, node: null, storages: null, gpuConfigured: false, gpus: null, container: null, temps: null, disks: null };
   const t = (chip, label, celsius) => ({ chip, label, celsius, max: null, crit: 95 });
   const live = {
     "srv:pve1": { ...empty,
@@ -52,9 +52,13 @@
         { name: "local", used: 21 * GB, total: 94 * GB, avail: 73 * GB },
         { name: "local-lvm", used: 148 * GB, total: 350 * GB, avail: 202 * GB },
       ],
-      temps: [t("coretemp", "Package id 0", 47), t("nvme", "Composite", 39)] },
+      temps: [t("coretemp", "Package id 0", 47), t("nvme", "Composite", 39)],
+      disks: { error: null, items: [
+        { label: "SSD 512 GB", node: null, kind: "ssd", size: 512110190592, model: "Example SSD 512", hours: 21301, lifeLeft: 97, level: "ok", reasons: [] },
+        { label: "HDD 1 TB", node: null, kind: "hdd", size: 1000204886016, model: "Example HDD 1TB", hours: 25129, lifeLeft: null, level: "warn", reasons: [{ code: "pending", n: 8 }] },
+      ] } },
     "pve1/102": { ...empty, guest: { running: true, cpu: 0.18, cpus: 2, mem: 1.1 * GB, maxmem: 2 * GB, disk: 3.6 * GB, maxdisk: 8 * GB, uptime: 9 * D + 2 * H, netin: 1.3 * GB, netout: 24.8 * GB } },
-    "c:pve2/200|nextcloud": { ...empty, container: { cpuPct: 12, cpus: 4, memUsed: 412 * MB, memLimit: 8 * GB, netRx: 820 * MB, netTx: 3.4 * GB, blkRead: null, blkWrite: null, uptime: 6 * D + 11 * H } },
+    "c:pve2/200|nextcloud": { ...empty, container: { cpuPct: 12, cpus: 4, memUsed: 412 * MB, memLimit: 8 * GB, netRx: 820 * MB, netTx: 3.4 * GB, uptime: 6 * D + 11 * H } },
     "pve2/201": { ...empty,
       guest: { running: true, cpu: 0.22, cpus: 8, mem: 5.2 * GB, maxmem: 16 * GB, disk: 31 * GB, maxdisk: 64 * GB, uptime: 6 * D + 11 * H, netin: 640 * MB, netout: 95 * MB },
       gpuConfigured: true,

@@ -8,6 +8,7 @@
 
 use crate::refresh::Section;
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EventKind {
@@ -40,6 +41,10 @@ pub struct Detector {
     /// Alert tray icon on: set by a new "went down" event while the panel is hidden,
     /// switched off when the panel is opened (the user has seen it), like ProxmoxBar.
     alert_active: bool,
+    /// Keys the user shut down / stopped / rebooted from the app (expert mode), with the time until
+    /// which "went down" is expected. A guest key covers its Docker containers; "srv:<id>" covers the
+    /// server and all its guests.
+    expected_down: HashMap<String, Instant>,
 }
 
 fn display(names: &HashMap<String, String>, key: &str, original: &str) -> String {
@@ -68,8 +73,38 @@ impl Detector {
         self.flagged.clear();
     }
 
+    /// The user just asked (from the app) to take `key` down: no "went down" event for it until `now + ttl`.
+    pub fn expect_down(&mut self, key: &str, ttl: Duration, now: Instant) {
+        self.expected_down.insert(key.to_string(), now + ttl);
+    }
+
+    /// The command failed: the item is not expected to go down after all.
+    pub fn cancel_expected(&mut self, key: &str) {
+        self.expected_down.remove(key);
+    }
+
+    fn is_expected(&self, key: &str, now: Instant) -> bool {
+        let live = |k: &str| self.expected_down.get(k).map_or(false, |until| *until > now);
+        if live(key) {
+            return true;
+        }
+        // container of an expected guest: "c:<guestKey>|<container>"
+        if let Some(guest) = key.strip_prefix("c:").and_then(|r| r.split('|').next()) {
+            if live(guest) {
+                return true;
+            }
+        }
+        // anything on an expected server
+        self.owner_server.get(key).map_or(false, |srv| live(&format!("srv:{srv}")))
+    }
+
     /// Feeds the result of a refresh; returns the new "went down" events (empty on the first refresh).
     pub fn update(&mut self, secs: &[Section], names: &HashMap<String, String>) -> Vec<DownEvent> {
+        self.update_at(secs, names, Instant::now())
+    }
+
+    /// Like `update` with an injected clock (tests).
+    pub fn update_at(&mut self, secs: &[Section], names: &HashMap<String, String>, now: Instant) -> Vec<DownEvent> {
         let mut new_state: HashMap<String, bool> = HashMap::new();
         let mut events: Vec<DownEvent> = Vec::new();
         let mut unknown: HashSet<String> = HashSet::new(); // state cannot be known in this round
@@ -154,6 +189,9 @@ impl Detector {
             });
             new_state.insert(k, false);
         }
+        // Things the user shut down from the app are not "went down" events.
+        self.expected_down.retain(|_, until| *until > now);
+        events.retain(|e| !self.is_expected(&e.key, now));
         let notify = self.first_done;
         self.last_state = new_state;
         self.first_done = true;
@@ -276,6 +314,60 @@ mod tests {
         assert!(d.update(&[sec(Some("unreachable"), vec![])], &names).is_empty());
         assert!(d.update(&[sec(None, vec![row(true, Some(true))])], &names).is_empty());
         assert!(d.flagged().is_empty());
+    }
+
+    #[test]
+    fn expected_down_is_not_reported() {
+        let names = HashMap::new();
+        let t0 = Instant::now();
+        let mut d = Detector::default();
+        d.update_at(&[sec(None, vec![row(true, Some(true))])], &names, t0);
+        // guest shut down from the app: neither the guest nor its container produce an event or a flag
+        d.expect_down("s1/100", Duration::from_secs(600), t0);
+        let ev = d.update_at(&[sec(None, vec![row(false, Some(false))])], &names, t0 + Duration::from_secs(5));
+        assert!(ev.is_empty(), "{ev:?}");
+        assert!(d.flagged().is_empty() && !d.has_alert());
+        // started again and stopped later, after the expiry: reported as usual
+        d.update_at(&[sec(None, vec![row(true, Some(true))])], &names, t0 + Duration::from_secs(60));
+        let ev = d.update_at(&[sec(None, vec![row(false, Some(false))])], &names, t0 + Duration::from_secs(700));
+        assert_eq!(ev.len(), 2);
+    }
+
+    #[test]
+    fn expected_down_expires_and_can_be_cancelled() {
+        let names = HashMap::new();
+        let t0 = Instant::now();
+        let mut d = Detector::default();
+        d.update_at(&[sec(None, vec![row(true, None)])], &names, t0);
+        d.expect_down("s1/100", Duration::from_secs(300), t0);
+        let ev = d.update_at(&[sec(None, vec![row(false, None)])], &names, t0 + Duration::from_secs(301));
+        assert_eq!(ev.len(), 1, "expired: reported");
+        // a failed command is cancelled
+        let mut d = Detector::default();
+        d.update_at(&[sec(None, vec![row(true, None)])], &names, t0);
+        d.expect_down("s1/100", Duration::from_secs(300), t0);
+        d.cancel_expected("s1/100");
+        assert_eq!(d.update_at(&[sec(None, vec![row(false, None)])], &names, t0).len(), 1);
+    }
+
+    #[test]
+    fn expected_server_down_covers_server_and_guests() {
+        let names = HashMap::new();
+        let t0 = Instant::now();
+        let mut d = Detector::default();
+        d.update_at(&[sec(None, vec![row(true, Some(true))])], &names, t0);
+        d.expect_down("srv:s1", Duration::from_secs(600), t0);
+        // server stops answering: no event
+        assert!(d.update_at(&[sec(Some("unreachable"), vec![])], &names, t0).is_empty());
+        assert!(d.flagged().is_empty() && !d.has_alert());
+        // guests disappear while the server is up (e.g. list empty): still covered through the owner
+        d.update_at(&[sec(None, vec![row(true, Some(true))])], &names, t0);
+        assert!(d.update_at(&[sec(None, vec![row(false, Some(false))])], &names, t0).is_empty());
+        // another server is not covered
+        let mut d = Detector::default();
+        d.update_at(&[sec(None, vec![row(true, None)])], &names, t0);
+        d.expect_down("srv:other", Duration::from_secs(600), t0);
+        assert_eq!(d.update_at(&[sec(None, vec![row(false, None)])], &names, t0).len(), 1);
     }
 
     #[test]

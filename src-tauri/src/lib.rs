@@ -1,11 +1,14 @@
+mod alerts;
 mod arp;
 mod commands;
 mod config;
 mod ctxmenu;
 mod detect;
+mod disks;
 mod docker;
 mod iconmap;
 mod panel;
+mod power;
 mod probe;
 mod proxmox;
 mod refresh;
@@ -41,6 +44,7 @@ pub fn run() {
             commands::get_customize_target,
             commands::save_customization,
             commands::get_live,
+            commands::get_container_disk,
             commands::list_terminals,
             commands::setup_ssh_key,
             commands::show_context_menu,
@@ -55,6 +59,7 @@ pub fn run() {
             commands::quit_app,
             commands::resize_panel,
             commands::set_labels,
+            commands::check_power_permissions,
         ])
         .setup(|app| {
             // No dock icon on macOS: tray-only app.
@@ -66,7 +71,9 @@ pub fn run() {
             handle.state::<state::AppState>().pinned.store(cfg.pinned, Ordering::SeqCst);
             panel::create_panel(&handle, cfg.text_scale)?;
             panel::setup_tray(&handle, &cfg.menu_bar_icon)?;
-            commands::spawn_refresh_loop(handle);
+            commands::spawn_refresh_loop(handle.clone());
+            alerts::spawn_loop(handle.clone());
+            disks::spawn_loop(handle);
             Ok(())
         })
         .build(tauri::generate_context!())

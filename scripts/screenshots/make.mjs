@@ -104,5 +104,10 @@ try {
   proc.kill();
   await gone;
   web.close();
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await sleep(500); // Chrome helper processes may still be writing to the profile
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch {
+    /* a leftover temporary folder is harmless */
+  }
 }

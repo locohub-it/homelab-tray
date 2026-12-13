@@ -8,8 +8,9 @@
   import General from "./SettingsGeneral.svelte";
   import Appearance from "./SettingsAppearance.svelte";
   import Servers from "./SettingsServers.svelte";
+  import Expert from "./SettingsExpert.svelte";
 
-  type Tab = "general" | "appearance" | "servers";
+  type Tab = "general" | "appearance" | "servers" | "expert";
   let tab = $state<Tab>("general");
   let draft = $state<AppConfig>(structuredClone($state.snapshot(app.config!)) as AppConfig);
   let message = $state("");
@@ -47,7 +48,7 @@
 
 <div class="settings">
   <nav class="tabs">
-    {#each ["general", "appearance", "servers"] as id}
+    {#each ["general", "appearance", "servers", "expert"] as id}
       <button class:active={tab === id} onclick={() => (tab = id as Tab)}>{t(`settings.tab.${id}`)}</button>
     {/each}
   </nav>
@@ -57,8 +58,10 @@
       <General bind:draft onimported={replaceDraft} />
     {:else if tab === "appearance"}
       <Appearance bind:draft />
-    {:else}
+    {:else if tab === "servers"}
       <Servers bind:draft />
+    {:else}
+      <Expert bind:draft />
     {/if}
   </main>
 
