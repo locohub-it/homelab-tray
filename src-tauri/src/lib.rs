@@ -45,6 +45,7 @@ pub fn run() {
             commands::save_customization,
             commands::get_live,
             commands::get_container_disk,
+            commands::get_temp_sensors,
             commands::list_terminals,
             commands::setup_ssh_key,
             commands::show_context_menu,

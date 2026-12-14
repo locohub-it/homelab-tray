@@ -59,7 +59,7 @@ export function tempName(chip: string, label: string): string {
   if (c.startsWith("nvme")) return !label || /^composite$/i.test(label) ? "NVMe" : `NVMe ${label}`;
   if (c === "acpitz") return "ACPI";
   if (!label || /^temp\d+$/i.test(label)) return chip || "?";
-  return label.toLowerCase().includes(c) ? label : `${chip} ${label}`;
+  return label;
 }
 
 /** Display list: short names, per-core sensors hidden when a package temperature exists, duplicates numbered. */

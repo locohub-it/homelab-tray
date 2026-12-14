@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppConfig, ContainerDisk, CustomizeTarget, LiveData, PowerPerms, ServerConfig, Snapshot, TerminalInfo } from "./types";
+import type { AppConfig, ContainerDisk, CustomizeTarget, LiveData, PowerPerms, ServerConfig, Snapshot, TempChoice, TerminalInfo } from "./types";
 
 export interface MenuLabels {
   open: string;
@@ -67,5 +67,7 @@ export const api = {
     url: string | null,
     ip: string | null,
     gpu: string | null,
-  ) => invoke<void>("save_customization", { key, name, icon, url, ip, gpu }),
+    tempSensors: Record<string, boolean> | null = null,
+  ) => invoke<void>("save_customization", { key, name, icon, url, ip, gpu, tempSensors }),
+  getTempSensors: (serverId: string) => invoke<TempChoice[]>("get_temp_sensors", { serverId }),
 };

@@ -7,7 +7,8 @@
   import { t } from "./i18n.svelte";
   import { pickerIcons } from "./icons";
   import Icon from "./Icon.svelte";
-  import type { CustomizeTarget } from "./types";
+  import type { CustomizeTarget, TempChoice } from "./types";
+  import { num, tempName } from "./fmt";
   import HelpModal from "./HelpModal.svelte";
 
   const GPU_CMD =
@@ -21,6 +22,10 @@
   let ip = $state("");
   let gpu = $state("");
   let error = $state("");
+  // Temperature sensors of a server (only when it has a temperature reader URL)
+  let sensors = $state<TempChoice[]>([]);
+  let sensorsState = $state<"none" | "loading" | "ok" | "error">("none");
+  let sensorsLoaded = $state(false); // false = nothing to save (reader did not answer)
 
   /** Loads the stored values for a row into the form. */
   function load(tg: CustomizeTarget) {
@@ -32,7 +37,27 @@
     ip = c.ipOverrides[tg.key] ?? "";
     gpu = c.gpuMonitors[tg.key] ?? "";
     error = "";
+    sensors = [];
+    sensorsLoaded = false;
+    sensorsState = "none";
+    if (tg.kind === "server" && c.servers.find((s) => s.id === tg.key)?.tempReaderUrl?.trim()) {
+      sensorsState = "loading";
+      api
+        .getTempSensors(tg.key)
+        .then((list) => {
+          if (target?.key !== tg.key) return;
+          sensors = list;
+          sensorsLoaded = list.length > 0;
+          sensorsState = list.length ? "ok" : "error";
+        })
+        .catch(() => {
+          if (target?.key === tg.key) sensorsState = "error";
+        });
+    }
   }
+
+  const impossible = (c: number) => c <= 0 || c > 105;
+  const setAll = (on: boolean) => (sensors = sensors.map((s) => ({ ...s, shown: on })));
 
   $effect(() => {
     getCurrentWindow().setTitle(t("customize.title"));
@@ -69,6 +94,7 @@
         isGuest ? (reset ? "" : url) : null,
         isGuest ? (reset ? "" : ip) : null,
         isGuest ? (reset ? "" : gpu) : null,
+        target.kind === "server" ? (reset ? {} : sensorsLoaded ? Object.fromEntries(sensors.map((s) => [s.key, s.shown])) : null) : null,
       );
       await getCurrentWindow().close();
     } catch (e) {
@@ -122,6 +148,32 @@
             <p class="note">{t("customize.gpuHint")}</p>
           </div>
         {/if}
+        {#if sensorsState !== "none"}
+          <div class="field col">
+            <span class="label">{t("customize.temps")}</span>
+            <p class="note">{t("customize.tempsHint")}</p>
+            {#if sensorsState === "loading"}
+              <p class="note">{t("customize.tempsLoading")}</p>
+            {:else if sensorsState === "error"}
+              <p class="note bad">{t("customize.tempsError")}</p>
+            {:else}
+              <div class="actions">
+                <button class="btn" onclick={() => setAll(true)}>{t("customize.tempsAll")}</button>
+                <button class="btn" onclick={() => setAll(false)}>{t("customize.tempsNone")}</button>
+              </div>
+              <div class="sensor-list">
+                {#each sensors as s (s.key)}
+                  <label class="sensor">
+                    <input type="checkbox" bind:checked={s.shown} />
+                    <span class="sn">{tempName(s.chip, s.label)}</span>
+                    <span class="sv" class:off={!s.shown}>{num(s.celsius, 0)} °C</span>
+                    <span class="sr">{s.chip} · {s.label}{impossible(s.celsius) ? ` · ${t("customize.tempsImpossible")}` : ""}</span>
+                  </label>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
         {#if error}<p class="note bad">{error}</p>{/if}
       </div>
     {/if}
@@ -154,3 +206,13 @@
     {/snippet}
   </HelpModal>
 {/if}
+
+<style>
+  .sensor-list { display: flex; flex-direction: column; gap: 0.55em; width: 100%; }
+  .sensor { display: grid; grid-template-columns: auto 1fr auto; column-gap: 0.6em; align-items: center; cursor: pointer; }
+  .sensor input { margin: 0; }
+  .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sv { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .sv.off { color: var(--muted); font-weight: 400; }
+  .sr { grid-column: 2 / 4; color: var(--muted); font-size: 12px; line-height: 1.3; }
+</style>

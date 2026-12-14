@@ -62,6 +62,8 @@ export interface AppConfig {
   language: string;
   /** owned by the backend: last disk level notified, per disk (the Settings window never changes it) */
   diskHealthSeen?: Record<string, string>;
+  /** serverId -> "<chip>/<label>" -> shown. Owned by the backend and the Customize window. */
+  tempSensors?: Record<string, Record<string, boolean>>;
   [extra: string]: unknown;
 }
 
@@ -211,6 +213,15 @@ export interface DisksLive {
 export interface TerminalInfo {
   id: string;
   name: string;
+}
+
+/** One sensor of a server's temperature reader, as listed in the Customize window. */
+export interface TempChoice {
+  key: string;
+  chip: string;
+  label: string;
+  celsius: number;
+  shown: boolean;
 }
 
 export interface CustomizeTarget {

@@ -34,6 +34,7 @@
   const server = (n) => ({
     id: n ? "pve2" : "pve1", name: n ? "Server" : "Mini PC", host: n ? "192.168.1.11" : "192.168.1.10",
     tokenId: "root@pam!homelabtray", fingerprint: Array(32).fill("AB").join(":"), hasSecret: true,
+    tempReaderUrl: `http://${n ? "192.168.1.11" : "192.168.1.10"}:9402/temps`,
   });
   const config = {
     servers: [server(0), server(1)], dockerHosts: [{ name: "docker", url: "http://192.168.1.31:2375", attachTo: "pve2/200" }],
@@ -69,6 +70,12 @@
     get_config: () => structuredClone(config),
     get_snapshot: () => snapshot,
     get_live: ({ ids }) => Object.fromEntries(ids.filter((i) => live[i]).map((i) => [i, live[i]])),
+    get_temp_sensors: () => [
+      ["coretemp", "Package id 0", 47, true], ["nvme", "Composite", 39, true], ["nct6779", "SYSTIN", 114, false],
+      ["nct6779", "CPUTIN", 128, false], ["nct6779", "AUXTIN0", 72, true], ["nct6779", "AUXTIN3", 13, true],
+      ["nct6779", "PCH_CHIP_TEMP", 0, false], ["nct6779", "PECI Agent 0", 47, true],
+    ].map(([chip, label, celsius, shown]) => ({ key: `${chip}/${label}`, chip, label, celsius, shown })),
+    get_customize_target: () => ({ key: "pve2", original: "Server", kind: "server" }),
     get_container_disk: () => ({ size: 1.4 * GB, guestUsed: 18 * GB, guestTotal: 40 * GB }),
     check_power_permissions: () => ({ guest: true, node: false }),
     list_terminals: () => [{ id: "terminal", name: "Terminal" }],

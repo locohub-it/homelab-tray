@@ -207,6 +207,10 @@ pub struct AppConfig {
     /// we notified about ("ok" | "warn" | "bad" | "unknown"). Not carried over by an import.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub disk_health_seen: HashMap<String, String>,
+    /// Which temperature sensors the panel shows: serverId -> "<chip>/<label>" -> shown. Owned by the backend
+    /// and the Customize window (the Settings window never changes it); it is exported and imported with the rest.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub temp_sensors: HashMap<String, HashMap<String, bool>>,
     /// Unknown keys (e.g. `pinnedOrigin` from ProxmoxBar) are kept as they are.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -251,7 +255,7 @@ impl AppConfig {
 
     /// Applies what the Settings window owns (servers, Docker readers, notifications, resource alerts, expert mode,
     /// refresh interval, terminal, language, text size, tray icon) on top of the stored config. Everything else (names, icons,
-    /// overrides, GPU readers, pin state and position, Settings window size, disk health memory) keeps the stored value, so a Settings window
+    /// overrides, GPU readers, pin state and position, Settings window size, disk health memory, chosen temperature sensors) keeps the stored value, so a Settings window
     /// that was open for a long time cannot overwrite changes made in the panel meanwhile.
     pub fn apply_settings(&self, incoming: &AppConfig) -> AppConfig {
         let mut c = self.clone();
@@ -266,6 +270,8 @@ impl AppConfig {
         c.text_scale = incoming.text_scale.clamp(0.8, 1.8);
         c.menu_bar_icon = incoming.menu_bar_icon.clone();
         c.merge_secrets_from(self);
+        // The choices of a removed server go away with it.
+        c.temp_sensors.retain(|id, _| c.servers.iter().any(|s| &s.id == id));
         c
     }
 
@@ -342,6 +348,10 @@ pub fn load_and_migrate(path: &Path) -> AppConfig {
         Err(_) => AppConfig::default(),
     }
 }
+
+/// Held while the backend reads the config, changes it and writes it back, so two background tasks
+/// (disk loop, panel reads) or a Customize save cannot overwrite each other's change.
+pub static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Serializes the whole config for a backup file, token secrets included.
 pub fn export_json(cfg: &AppConfig) -> Result<String, String> {
@@ -659,5 +669,25 @@ mod tests {
         assert!(!export_json(&saved).unwrap().contains("diskHealthSeen"));
         stored.disk_health_seen.clear();
         assert!(!serde_json::to_string(&stored).unwrap().contains("diskHealthSeen"));
+    }
+
+    #[test]
+    fn temp_sensors_kept_by_settings_exported_and_dropped_with_server() {
+        let stored = parse_config(
+            r#"{"servers":[{"id":"s1","name":"A","host":"10.0.0.1"}],"tempSensors":{"s1":{"nct6779/CPUTIN":false},"gone":{"x/y":true}}}"#,
+        )
+        .unwrap();
+        let mut ui = stored.clone();
+        ui.temp_sensors.clear(); // stale copy in the Settings window
+        let saved = stored.apply_settings(&ui);
+        assert_eq!(saved.temp_sensors["s1"]["nct6779/CPUTIN"], false);
+        assert!(!saved.temp_sensors.contains_key("gone"), "entry of a server that no longer exists is dropped");
+        // unlike diskHealthSeen it travels with an export / import
+        let json = export_json(&saved).unwrap();
+        assert!(json.contains("tempSensors"));
+        assert_eq!(import_config(&json).unwrap().temp_sensors["s1"]["nct6779/CPUTIN"], false);
+        // empty map is not written
+        let empty = parse_config("{}").unwrap();
+        assert!(!serde_json::to_string(&empty).unwrap().contains("tempSensors"));
     }
 }

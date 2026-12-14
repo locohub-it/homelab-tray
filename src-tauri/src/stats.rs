@@ -1,7 +1,8 @@
 //! Live statistics of an expanded row: guest, node + storages, GPU / temperature readers,
 //! Docker container. Read-only GETs.
 
-use crate::config::AppConfig;
+use crate::commands::{config_path, load_config};
+use crate::config::{self, AppConfig, CONFIG_LOCK};
 use crate::disks::{self, DiskCache, DisksLive};
 use crate::docker::{self, ContainerStats};
 use crate::proxmox::{GuestKind, ProxmoxClient};
@@ -10,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::time::Duration;
+use tauri::AppHandle;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +214,86 @@ async fn get_json(url: &str) -> Option<Value> {
     serde_json::from_str(&resp.text().await.ok()?).ok()
 }
 
+/// Key of a sensor in `tempSensors`: raw chip and label of the reader.
+pub fn sensor_key(t: &TempInfo) -> String {
+    format!("{}/{}", t.chip, t.label)
+}
+
+/// First-seen choice: a value that cannot be real (0 or less, above 105 degrees) is a sensor that is not connected.
+pub fn default_shown(celsius: f64) -> bool {
+    celsius > 0.0 && celsius <= 105.0
+}
+
+/// Adds every sensor that has no stored choice yet, with its default. True if something was added.
+/// A stored choice is never touched.
+pub fn record_defaults(choices: &mut HashMap<String, bool>, temps: &[TempInfo]) -> bool {
+    let mut added = false;
+    for t in temps {
+        choices.entry(sensor_key(t)).or_insert_with(|| {
+            added = true;
+            default_shown(t.celsius)
+        });
+    }
+    added
+}
+
+/// Only the sensors the user wants to see.
+pub fn only_shown(temps: Vec<TempInfo>, choices: &HashMap<String, bool>) -> Vec<TempInfo> {
+    temps.into_iter().filter(|t| choices.get(&sensor_key(t)).copied().unwrap_or_else(|| default_shown(t.celsius))).collect()
+}
+
+/// Stored choices of a server plus the defaults of the sensors just read. New sensors are written to the config
+/// file (under the config lock, on top of the freshly loaded config, so nothing else is overwritten).
+fn choices_for(app: &AppHandle, cfg: &AppConfig, sid: &str, all: &[TempInfo]) -> HashMap<String, bool> {
+    let mut local = cfg.temp_sensors.get(sid).cloned().unwrap_or_default();
+    if !record_defaults(&mut local, all) {
+        return local;
+    }
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fresh = load_config(app);
+    if fresh.server(sid).is_none() {
+        return local;
+    }
+    let map = fresh.temp_sensors.entry(sid.to_string()).or_default();
+    if record_defaults(map, all) {
+        let merged = map.clone();
+        let _ = config::save_to(&config_path(app), &fresh);
+        merged
+    } else {
+        map.clone()
+    }
+}
+
+/// One sensor of the Customize window.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TempChoice {
+    pub key: String,
+    pub chip: String,
+    pub label: String,
+    pub celsius: f64,
+    pub shown: bool,
+}
+
+/// Every sensor the reader of a server answers now, with the stored choice (defaults recorded for new ones).
+pub async fn list_sensors(app: &AppHandle, server_id: &str) -> Result<Vec<TempChoice>, String> {
+    let cfg = load_config(app);
+    let server = cfg.server(server_id).ok_or("unknown server")?;
+    let url = server.temp_reader_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).ok_or("no temperature reader")?;
+    let all = fetch_temps(url).await.ok_or("the temperature reader does not answer")?;
+    let choices = choices_for(app, &cfg, server_id, &all);
+    Ok(all
+        .into_iter()
+        .map(|t| TempChoice {
+            key: sensor_key(&t),
+            shown: choices.get(&sensor_key(&t)).copied().unwrap_or_else(|| default_shown(t.celsius)),
+            chip: t.chip,
+            label: t.label,
+            celsius: t.celsius,
+        })
+        .collect())
+}
+
 async fn fetch_gpu(url: &str) -> Option<Vec<GpuInfo>> {
     parse_gpus(&get_json(url).await?)
 }
@@ -221,15 +303,15 @@ async fn fetch_temps(url: &str) -> Option<Vec<TempInfo>> {
 }
 
 /// Fetches live data for the given row ids: "srv:<serverId>" or "<serverId>/<vmid>".
-pub async fn fetch_live(cfg: &AppConfig, snap: &Snapshot, ids: Vec<String>, disk_cache: &DiskCache) -> HashMap<String, LiveData> {
+pub async fn fetch_live(app: &AppHandle, cfg: &AppConfig, snap: &Snapshot, ids: Vec<String>, disk_cache: &DiskCache) -> HashMap<String, LiveData> {
     let jobs = ids.into_iter().map(|id| async move {
-        let data = fetch_one(cfg, snap, &id, disk_cache).await;
+        let data = fetch_one(app, cfg, snap, &id, disk_cache).await;
         (id, data)
     });
     futures::future::join_all(jobs).await.into_iter().filter_map(|(id, d)| d.map(|d| (id, d))).collect()
 }
 
-async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str, disk_cache: &DiskCache) -> Option<LiveData> {
+async fn fetch_one(app: &AppHandle, cfg: &AppConfig, snap: &Snapshot, id: &str, disk_cache: &DiskCache) -> Option<LiveData> {
     if let Some(sid) = id.strip_prefix("srv:") {
         let server = cfg.server(sid)?;
         let node = snap.sections.iter().find(|s| s.id == sid)?.node.clone()?;
@@ -250,6 +332,10 @@ async fn fetch_one(cfg: &AppConfig, snap: &Snapshot, id: &str, disk_cache: &Disk
             }
         };
         let (st, sg, temps, disks) = futures::join!(client.get(&p_status), client.get(&p_storage), temp_fut, disks_fut);
+        let temps = temps.map(|all| {
+            let choices = choices_for(app, cfg, sid, &all);
+            only_shown(all, &choices)
+        });
         return Some(LiveData {
             node: st.ok().as_ref().and_then(parse_node),
             storages: sg.ok().map(|v| parse_storages(&v)),
@@ -418,5 +504,51 @@ mod tests {
         assert_eq!((t[0].chip.as_str(), t[0].celsius, t[0].max, t[0].crit), ("k10temp", 52.1, None, Some(95.0)));
         assert_eq!(parse_temps(&j(r#"{"sensors":[]}"#)).unwrap().len(), 0);
         assert!(parse_temps(&j(r#"{"x":1}"#)).is_none());
+    }
+
+    fn ti(chip: &str, label: &str, c: f64) -> TempInfo {
+        TempInfo { chip: chip.into(), label: label.into(), celsius: c, max: None, crit: None }
+    }
+
+    #[test]
+    fn first_seen_default_rule() {
+        for (c, want) in [(0.0, false), (-5.0, false), (0.5, true), (45.0, true), (105.0, true), (106.0, false), (128.0, false)] {
+            assert_eq!(default_shown(c), want, "{c}");
+        }
+    }
+
+    #[test]
+    fn sensor_key_is_chip_slash_label() {
+        assert_eq!(sensor_key(&ti("nct6779", "CPUTIN", 30.0)), "nct6779/CPUTIN");
+    }
+
+    #[test]
+    fn records_defaults_once_and_keeps_stored_choice() {
+        let all = vec![ti("nct6779", "CPUTIN", 40.0), ti("nct6779", "AUXTIN", 0.0), ti("nct6779", "PECI", 114.0)];
+        let mut m = HashMap::new();
+        m.insert("nct6779/AUXTIN".to_string(), true); // the user chose to show it
+        m.insert("nct6779/CPUTIN".to_string(), false); // the user hid a normal one
+        assert!(record_defaults(&mut m, &all));
+        assert_eq!(m["nct6779/AUXTIN"], true);
+        assert_eq!(m["nct6779/CPUTIN"], false);
+        assert_eq!(m["nct6779/PECI"], false);
+        assert!(!record_defaults(&mut m, &all), "nothing new the second time");
+        // values changing later do not change a stored choice
+        let all2 = vec![ti("nct6779", "CPUTIN", 50.0), ti("nct6779", "PECI", 40.0)];
+        assert!(!record_defaults(&mut m, &all2));
+        assert_eq!(m["nct6779/PECI"], false);
+    }
+
+    #[test]
+    fn hidden_sensors_are_filtered_out() {
+        let all = vec![ti("k10temp", "Tctl", 50.0), ti("nct6779", "AUXTIN", 0.0), ti("nvme", "Composite", 38.0)];
+        let mut m = HashMap::new();
+        record_defaults(&mut m, &all);
+        let shown = only_shown(all.clone(), &m);
+        assert_eq!(shown.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Tctl", "Composite"]);
+        m.insert("nvme/Composite".into(), false);
+        m.insert("nct6779/AUXTIN".into(), true);
+        let shown = only_shown(all, &m);
+        assert_eq!(shown.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Tctl", "AUXTIN"]);
     }
 }

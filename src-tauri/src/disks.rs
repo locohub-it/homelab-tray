@@ -497,6 +497,7 @@ pub fn notif_text(l: &Labels, e: &DiskEvent, server: &str) -> (String, String) {
 }
 
 fn save_seen(app: &AppHandle, seen: HashMap<String, String>) {
+    let _guard = config::CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = load_config(app);
     if cfg.disk_health_seen != seen {
         cfg.disk_health_seen = seen;

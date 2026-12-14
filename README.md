@@ -93,7 +93,7 @@ Only expose it on a trusted network.
 curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras/temp-reader/install.sh | bash
 ```
 
-Put that URL in **Settings > Servers > Temperature reader URL** (the **How to install** button next to it shows the command). Expanding the server then lists the temperatures; a value turns orange near the sensor's critical limit and red above its maximum. Like the other readers it has no authentication: keep it on a trusted network.
+Put that URL in **Settings > Servers > Temperature reader URL** (the **How to install** button next to it shows the command). Expanding the server then lists the temperatures; a value turns orange near the sensor's critical limit and red above its maximum. Boards with many sensors (some of them not connected) can be tidied up: right-click the server > **Customize** > **Temperature sensors** lets you choose which ones the panel shows (sensors with impossible values start hidden). Like the other readers it has no authentication: keep it on a trusted network.
 
 ## Expert mode (optional extra features)
 

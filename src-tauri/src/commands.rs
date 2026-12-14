@@ -134,6 +134,7 @@ pub fn get_config(app: AppHandle) -> AppConfig {
 /// Saves what the Settings window edits (see `AppConfig::apply_settings`).
 #[tauri::command]
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
+    let _guard = config::CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let previous = load_config(&app);
     let cfg = previous.apply_settings(&config);
     if cfg.servers != previous.servers || cfg.expert.disk_health_active() != previous.expert.disk_health_active() {
@@ -207,7 +208,7 @@ pub fn get_customize_target(state: State<'_, AppState>) -> Option<CustomizeTarge
     state.customize_target.lock().unwrap().clone()
 }
 
-/// Empty strings remove the entry. `url` / `ip` / `gpu` are only sent for guests.
+/// Empty strings remove the entry. `url` / `ip` / `gpu` are only sent for guests, `temp_sensors` only for servers.
 #[tauri::command]
 pub fn save_customization(
     app: AppHandle,
@@ -217,9 +218,15 @@ pub fn save_customization(
     url: Option<String>,
     ip: Option<String>,
     gpu: Option<String>,
+    temp_sensors: Option<HashMap<String, bool>>,
 ) -> Result<(), String> {
+    let _guard = config::CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = load_config(&app);
+    let is_server = cfg.server(&key).is_some();
     apply_customization(&mut cfg, &key, &name, &icon, url.as_deref(), ip.as_deref(), gpu.as_deref())?;
+    if is_server {
+        apply_temp_sensors(&mut cfg, &key, temp_sensors);
+    }
     config::save_to(&config_path(&app), &cfg)?;
     let _ = app.emit("config-changed", ());
     request_refresh(&app, true);
@@ -242,6 +249,20 @@ fn check_http(label: &str, v: &str) -> Result<(), String> {
     }
     let u = reqwest::Url::parse(v).map_err(|e| format!("{label}: {e}"))?;
     if u.scheme() == "http" || u.scheme() == "https" { Ok(()) } else { Err(format!("{label}: only http(s)")) }
+}
+
+/// Server only: `Some(map)` replaces the chosen temperature sensors (an empty map clears them, the defaults are
+/// worked out again at the next read); `None` leaves them alone.
+pub fn apply_temp_sensors(cfg: &mut AppConfig, server_id: &str, choices: Option<HashMap<String, bool>>) {
+    match choices {
+        Some(m) if !m.is_empty() => {
+            cfg.temp_sensors.insert(server_id.to_string(), m);
+        }
+        Some(_) => {
+            cfg.temp_sensors.remove(server_id);
+        }
+        None => {}
+    }
 }
 
 pub fn apply_customization(
@@ -292,7 +313,13 @@ pub async fn get_live(app: AppHandle, ids: Vec<String>) -> HashMap<String, LiveD
     let cfg = load_config(&app);
     let snap = app.state::<AppState>().snapshot.lock().unwrap().clone();
     let st = app.state::<AppState>();
-    stats::fetch_live(&cfg, &snap, ids, &st.disk_cache).await
+    stats::fetch_live(&app, &cfg, &snap, ids, &st.disk_cache).await
+}
+
+/// Every sensor of the server's temperature reader with the stored choice, for the Customize window.
+#[tauri::command]
+pub async fn get_temp_sensors(app: AppHandle, server_id: String) -> Result<Vec<stats::TempChoice>, String> {
+    stats::list_sensors(&app, &server_id).await
 }
 
 /// Size of one Docker container and the disk of its guest. Asked once when a container row is opened
@@ -498,5 +525,22 @@ mod tests {
         cfg.url_overrides.insert("x".into(), "http://a".into());
         apply_customization(&mut cfg, "x", "N", "", None, None, None).unwrap();
         assert_eq!(cfg.url_overrides["x"], "http://a");
+    }
+
+    #[test]
+    fn temp_sensor_choices_save_and_reset() {
+        let mut cfg = AppConfig::default();
+        let m: HashMap<String, bool> = [("nct6779/CPUTIN".to_string(), true), ("nct6779/AUXTIN".to_string(), false)].into();
+        apply_temp_sensors(&mut cfg, "s1", Some(m.clone()));
+        apply_temp_sensors(&mut cfg, "s2", Some([("a/b".to_string(), true)].into()));
+        assert_eq!(cfg.temp_sensors["s1"], m);
+        // None = not sent: untouched; the plain customization does not touch them either
+        apply_temp_sensors(&mut cfg, "s1", None);
+        apply_customization(&mut cfg, "s1", "N", "", None, None, None).unwrap();
+        assert_eq!(cfg.temp_sensors["s1"], m);
+        // Reset sends an empty map: only this server is cleared
+        apply_temp_sensors(&mut cfg, "s1", Some(HashMap::new()));
+        assert!(!cfg.temp_sensors.contains_key("s1"));
+        assert!(cfg.temp_sensors.contains_key("s2"));
     }
 }
