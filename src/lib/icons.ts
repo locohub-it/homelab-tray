@@ -245,6 +245,7 @@ export function autoIcon(original: string): string | null {
 
 /// Custom icon (known name) > automatic rule by name > icon of the row type (never a placeholder).
 export function iconFor(original: string, custom: string | undefined, kind: RowKind): string {
-  if (custom && registry[custom]) return custom;
+  // own keys only: "constructor" / "__proto__" from an imported config must not match
+  if (custom && Object.prototype.hasOwnProperty.call(registry, custom)) return custom;
   return autoIcon(original) ?? TYPE_ICON[kind];
 }

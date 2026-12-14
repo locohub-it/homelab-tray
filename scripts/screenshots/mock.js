@@ -37,7 +37,7 @@
     tempReaderUrl: `http://${n ? "192.168.1.11" : "192.168.1.10"}:9402/temps`,
   });
   const config = {
-    servers: [server(0), server(1)], dockerHosts: [{ name: "docker", url: "http://192.168.1.31:2375", attachTo: "pve2/200" }],
+    servers: [server(0), server(1)], dockerHosts: [{ name: "docker", url: "http://192.168.1.31:9403", attachTo: "pve2/200" }],
     urlOverrides: {}, ipOverrides: {}, names: {}, icons: { "pve2/200": "layers" }, gpuMonitors: { "pve2/201": "http://192.168.1.32:9401" },
     refreshSeconds: 300, resourceAlerts: { enabled: true, cpu: 90, ram: 90, disk: 90, minutes: 10 },
     expert: { enabled: true, guestPower: true, nodePower: false, diskHealth: true }, textScale: 1.2, notifications: true, pinned: false,

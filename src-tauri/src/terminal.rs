@@ -196,21 +196,23 @@ pub fn build_launch(os: Os, id: &str, job: &Job, mac_script_path: &str) -> Resul
         }
         Os::Windows => {
             let ps = encode_ps(&ps_script(job).ok_or("invalid SSH target")?);
+            // System programs by full path (%SystemRoot%\System32), never looked up in the current folder / PATH.
+            let powershell = ps_exe();
             match id {
                 "wt" => Ok(Launch {
                     program: "wt.exe".into(),
-                    args: ["powershell.exe", "-NoExit", "-NoProfile", "-EncodedCommand", &ps].map(String::from).to_vec(),
+                    args: [powershell.as_str(), "-NoExit", "-NoProfile", "-EncodedCommand", &ps].map(String::from).to_vec(),
                     ..Default::default()
                 }),
                 "cmd" => {
                     let tail = match job {
                         Job::Command(argv) => format!("/K {}", ssh::render_cmd(argv)),
-                        Job::KeySetup { .. } => format!("/K powershell.exe -NoProfile -EncodedCommand {ps}"),
+                        Job::KeySetup { .. } => format!("/K {powershell} -NoProfile -EncodedCommand {ps}"),
                     };
-                    Ok(Launch { program: "cmd.exe".into(), raw_tail: Some(tail), new_console: true, ..Default::default() })
+                    Ok(Launch { program: crate::http::system32("cmd.exe"), raw_tail: Some(tail), new_console: true, ..Default::default() })
                 }
                 _ => Ok(Launch {
-                    program: "powershell.exe".into(),
+                    program: powershell,
                     args: ["-NoExit", "-NoProfile", "-EncodedCommand", &ps].map(String::from).to_vec(),
                     new_console: true,
                     ..Default::default()
@@ -238,6 +240,11 @@ pub fn build_launch(os: Os, id: &str, job: &Job, mac_script_path: &str) -> Resul
     }
 }
 
+/// Full path of Windows PowerShell.
+fn ps_exe() -> String {
+    crate::http::system32(r"WindowsPowerShell\v1.0\powershell.exe")
+}
+
 /// Opens `job` in the terminal configured in `terminal_app` (or the first installed one).
 pub fn run(terminal_app: &str, job: &Job) -> Result<(), String> {
     let os = current_os();
@@ -252,7 +259,9 @@ pub fn run(terminal_app: &str, job: &Job) -> Result<(), String> {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
         );
         let path = std::env::temp_dir().join(name);
-        crate::config::write_private_file(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+        // never write into an existing file / link: remove a stale one, then create exclusively
+        let _ = std::fs::remove_file(&path);
+        write_new_private(&path, body.as_bytes()).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -262,6 +271,19 @@ pub fn run(terminal_app: &str, job: &Job) -> Result<(), String> {
     }
     let launch = build_launch(os, &id, job, &script_path)?;
     spawn(&launch)
+}
+
+/// Creates a new file readable only by the owner; fails if the path already exists (`create_new`).
+fn write_new_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(data)
 }
 
 fn spawn(l: &Launch) -> Result<(), String> {
@@ -314,16 +336,29 @@ mod tests {
 
     #[test]
     fn windows_launch() {
+        let ps_path = ps_exe();
+        assert!(ps_path.ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe"));
         let wt = build_launch(Os::Windows, "wt", &job(), "").unwrap();
-        assert_eq!(wt.program, "wt.exe");
-        assert_eq!(&wt.args[..4], ["powershell.exe", "-NoExit", "-NoProfile", "-EncodedCommand"]);
+        assert_eq!(wt.program, "wt.exe", "Windows Terminal lives in the user's WindowsApps: by name");
+        assert_eq!(&wt.args[..4], [ps_path.as_str(), "-NoExit", "-NoProfile", "-EncodedCommand"]);
         let cmd = build_launch(Os::Windows, "cmd", &job(), "").unwrap();
-        assert_eq!(cmd.program, "cmd.exe");
+        assert_eq!(cmd.program, crate::http::system32("cmd.exe"));
+        assert!(cmd.program.ends_with(r"\System32\cmd.exe"));
         assert_eq!(cmd.raw_tail.as_deref(), Some("/K ssh -t root@10.0.0.5 pct enter 101"));
         assert!(cmd.new_console);
         let ps = build_launch(Os::Windows, "powershell", &Job::KeySetup { user: "root".into(), host: "10.0.0.5".into() }, "").unwrap();
-        assert_eq!(ps.program, "powershell.exe");
+        assert_eq!(ps.program, ps_path);
         assert!(ps.new_console && ps.args.contains(&"-EncodedCommand".to_string()));
+    }
+
+    #[test]
+    fn script_file_is_created_exclusively() {
+        let p = std::env::temp_dir().join(format!("homelabtray-test-new-{}", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        write_new_private(&p, b"one").unwrap();
+        assert!(write_new_private(&p, b"two").is_err(), "an existing file is never reused");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "one");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

@@ -76,10 +76,17 @@ Then in HomeLab Tray: **Settings > Servers > Add server**, fill in name, address
 
 If the token has no permission you will see: _Token has no read permission (role PVEAuditor on /)_.
 
-## Optional: show Docker containers (read-only socket proxy)
+## Optional: show Docker containers (read-only Docker reader)
 
-Run [`extras/docker-socket-proxy.yml`](extras/docker-socket-proxy.yml) on the machine that runs Docker (Portainer stack or `docker compose up -d`). It exposes only the container **list**, no changes are possible. Then add a **Docker reader** in Settings with URL `http://<docker-host>:2375` and choose the guest it should appear under.
-Only expose it on a trusted network.
+Run [`extras/docker-reader/docker-compose.yml`](extras/docker-reader/docker-compose.yml) on the machine that runs Docker (Portainer stack or `docker compose up -d`). It starts our own tiny reader (about 250 lines of Python, [`reader.py`](extras/docker-reader/reader.py)) on port **9403**.
+
+- **It exposes only:** the container list (name, running/stopped, published ports), CPU / RAM / network numbers, uptime and disk size.
+- **It never exposes:** settings, environment variables (passwords), logs, files, images, volumes or networks. Every other URL answers 404 and nothing can be started, stopped or changed.
+
+Then add a **Docker reader** in Settings with URL `http://<docker-host>:9403` and choose the guest it should appear under.
+There is no login: only expose it on a trusted network, bind it to one address (e.g. `"192.168.1.20:9403:9403"` in the compose file) and/or restrict the port with your firewall. Never forward it to the internet.
+
+Coming from the old socket-proxy (port 2375)? Replace the stack with the new file and change the port in the reader URL in Settings to 9403.
 
 ## Optional: NVIDIA GPU reader
 

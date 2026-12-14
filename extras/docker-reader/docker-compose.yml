@@ -1,0 +1,31 @@
+# Read-only Docker reader for HomeLab Tray.
+#
+# A tiny reader (our own, ~250 lines of Python: extras/docker-reader/reader.py) that
+# shows the app ONLY: the container list, CPU / RAM / network, uptime and disk size.
+# It never exposes settings, environment variables (passwords), logs or files,
+# and it cannot start, stop or change anything.
+#
+# Deploy it on the machine / LXC that runs Docker:
+#   - Portainer: Stacks -> Add stack -> name "homelab-tray-reader" -> Web editor -> paste -> Deploy
+#   - or plain Docker: docker compose up -d
+#
+# Then in HomeLab Tray: Settings -> Servers -> Docker readers -> "Add Docker reader"
+#   URL: http://<docker-host-ip>:9403   Show under: the guest that runs Docker.
+#
+# SECURITY: no authentication. Only expose it on a trusted LAN (or bind it to one
+# interface, e.g. "192.168.1.20:9403:9403") and never forward it to the internet.
+services:
+  homelab-tray-docker-reader:
+    image: ghcr.io/locohub-it/homelab-tray-docker-reader:1
+    container_name: homelab-tray-docker-reader
+    restart: unless-stopped
+    ports:
+      - "9403:9403"   # change the left number if 9403 is already used on the host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 50

@@ -60,14 +60,15 @@ def read():
     return {"gpus": gpus}
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10  # seconds per connection: a client that stalls cannot hold a thread forever
     def do_GET(self):
         if self.path.rstrip("/") != "/gpu":
             self.send_response(404); self.end_headers(); return
         try:
             body = json.dumps(read()).encode()
             self.send_response(200)
-        except Exception as e:
-            body = json.dumps({"error": str(e)}).encode()
+        except Exception:
+            body = json.dumps({"error": "read failed"}).encode()
             self.send_response(500)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -89,6 +90,14 @@ ExecStart=/usr/bin/python3 /opt/homelab-gpu-reader/gpu_reader.py
 Restart=always
 DynamicUser=yes
 SupplementaryGroups=video
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+# no PrivateDevices: nvidia-smi needs /dev/nvidia*
 
 [Install]
 WantedBy=multi-user.target

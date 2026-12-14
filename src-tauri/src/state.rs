@@ -103,6 +103,8 @@ pub struct AppState {
     pub ctx_power_texts: Mutex<HashMap<String, String>>,
     /// While a native context menu is open the panel must not hide when it loses focus.
     pub ctx_until: Mutex<Option<Instant>>,
+    /// Path returned by the last file picker for "Import"; `import_config_from_file` accepts only this one.
+    pub picked_config: Mutex<Option<String>>,
     pub customize_target: Mutex<Option<CustomizeTarget>>,
     /// Moves caused by the app itself (not by the user dragging) are not saved as the pinned position.
     pub programmatic_move: Mutex<Option<Instant>>,

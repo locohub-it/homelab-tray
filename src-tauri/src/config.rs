@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::http::is_http_url;
 use crate::iconmap;
 
 fn is_false(b: &bool) -> bool {
@@ -238,10 +239,12 @@ impl AppConfig {
         for s in &mut self.servers {
             let typed = s.token_secret.as_deref().map_or(false, |v| !v.is_empty());
             if !typed {
+                // The stored secret stays only while the server is still the same host: pointing an existing
+                // entry at another address must not send the old secret there.
                 s.token_secret = previous
                     .servers
                     .iter()
-                    .find(|p| p.id == s.id)
+                    .find(|p| p.id == s.id && same_host(&p.host, &s.host))
                     .and_then(|p| p.token_secret.clone())
                     .filter(|v| !v.is_empty());
             }
@@ -278,6 +281,11 @@ impl AppConfig {
     pub fn server(&self, id: &str) -> Option<&ServerConfig> {
         self.servers.iter().find(|s| s.id == id)
     }
+}
+
+/// Same server address (ignoring case and surrounding spaces).
+pub fn same_host(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 impl ServerConfig {
@@ -334,24 +342,71 @@ pub fn load_from(path: &Path) -> AppConfig {
 }
 
 /// Loads the config; if it still had SF Symbol icon names they are converted and the file is rewritten.
+///
+/// A file that exists but cannot be parsed is renamed to `config.json.broken-<unix time>` (kept, never deleted)
+/// before the defaults are used, so the next save does not silently destroy it.
 pub fn load_and_migrate(path: &Path) -> AppConfig {
+    load_and_migrate_with(path, &CONFIG_LOCK)
+}
+
+fn load_and_migrate_with(path: &Path, lock: &std::sync::Mutex<()>) -> AppConfig {
     match std::fs::read_to_string(path) {
         Ok(text) => match parse_config_ex(&text) {
             Ok((cfg, changed)) => {
                 if changed {
-                    let _ = save_to(path, &cfg);
+                    rewrite_migrated(path, lock, &text, &cfg);
                 }
                 cfg
             }
-            Err(_) => AppConfig::default(),
+            Err(_) => {
+                let _ = set_aside_broken(path);
+                AppConfig::default()
+            }
         },
         Err(_) => AppConfig::default(),
     }
 }
 
+/// Writes the migrated config back, but only if nobody else is writing and the file is still what we read.
+/// `try_lock` (not `lock`): callers such as `save_config` already hold the lock while they load, and a
+/// std Mutex is not reentrant. If the lock is busy the file is simply migrated by a later load.
+fn rewrite_migrated(path: &Path, lock: &std::sync::Mutex<()>, read_text: &str, cfg: &AppConfig) {
+    let _guard = match lock.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    if std::fs::read_to_string(path).map_or(false, |now| now == read_text) {
+        let _ = save_to(path, cfg);
+    }
+}
+
+/// Renames an unreadable config to `<name>.broken-<unix time>` (a number is added if that name exists).
+pub fn set_aside_broken(path: &Path) -> std::io::Result<std::path::PathBuf> {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "config.json".into());
+    let mut target = path.with_file_name(format!("{name}.broken-{secs}"));
+    let mut n = 1;
+    while target.exists() {
+        target = path.with_file_name(format!("{name}.broken-{secs}-{n}"));
+        n += 1;
+    }
+    std::fs::rename(path, &target)?;
+    Ok(target)
+}
+
 /// Held while the backend reads the config, changes it and writes it back, so two background tasks
 /// (disk loop, panel reads) or a Customize save cannot overwrite each other's change.
+/// Every writer of config.json takes it around "load, change, save". It is a std Mutex (not reentrant):
+/// never take it while already holding it. `load_and_migrate` only `try_lock`s it.
 pub static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes `CONFIG_LOCK` (a panic while it was held does not block the config for good).
+pub fn lock_config() -> std::sync::MutexGuard<'static, ()> {
+    CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Serializes the whole config for a backup file, token secrets included.
 pub fn export_json(cfg: &AppConfig) -> Result<String, String> {
@@ -388,9 +443,15 @@ pub fn save_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    let tmp = path.with_extension("json.tmp");
-    write_private(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    // Unique name per write (process id + counter): two writers can never share a temp file.
+    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "config.json".into());
+    let tmp = path.with_file_name(format!("{name}.{}.{n}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    if let Err(e) = write_private(&tmp, json.as_bytes()).and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     Ok(())
 }
 
@@ -424,7 +485,21 @@ pub fn import_config(text: &str) -> Result<AppConfig, String> {
     cfg.settings_size = None;
     cfg.disk_health_seen.clear();
     cfg.extra.remove("pinnedOrigin");
+    drop_non_http_urls(&mut cfg);
     Ok(cfg)
+}
+
+/// An imported file is not trusted: every URL the app will contact or open must be http(s).
+/// Others are dropped (a Docker host with such a URL is removed, a server loses its reader URL).
+pub fn drop_non_http_urls(cfg: &mut AppConfig) {
+    cfg.url_overrides.retain(|_, v| is_http_url(v));
+    cfg.gpu_monitors.retain(|_, v| is_http_url(v));
+    cfg.docker_hosts.retain(|d| is_http_url(&d.url));
+    for s in &mut cfg.servers {
+        if s.temp_reader_url.as_deref().map_or(false, |u| !is_http_url(u)) {
+            s.temp_reader_url = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -689,5 +764,124 @@ mod tests {
         // empty map is not written
         let empty = parse_config("{}").unwrap();
         assert!(!serde_json::to_string(&empty).unwrap().contains("tempSensors"));
+    }
+
+    #[test]
+    fn import_drops_urls_that_are_not_http() {
+        let c = import_config(
+            r#"{"servers":[{"id":"a","host":"10.0.0.1","tempReaderUrl":"file:///etc/passwd"},{"id":"b","host":"10.0.0.2","tempReaderUrl":"http://10.0.0.2:9402/temps"}],
+                "dockerHosts":[{"name":"x","url":"ftp://10.0.0.3","attachTo":"a/1"},{"name":"y","url":"http://10.0.0.3:2380","attachTo":"a/1"}],
+                "urlOverrides":{"a/1":"javascript:alert(1)","a/2":"https://10.0.0.9","a/3":"not a url","a/4":""},
+                "gpuMonitors":{"a/1":"file:///x","a/2":"http://10.0.0.7:9401/gpu"}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.servers[0].temp_reader_url, None);
+        assert_eq!(c.servers[1].temp_reader_url.as_deref(), Some("http://10.0.0.2:9402/temps"));
+        assert_eq!(c.docker_hosts.len(), 1);
+        assert_eq!(c.docker_hosts[0].name, "y");
+        assert_eq!(c.url_overrides.len(), 1);
+        assert_eq!(c.url_overrides["a/2"], "https://10.0.0.9");
+        assert_eq!(c.gpu_monitors.len(), 1);
+        assert!(c.gpu_monitors.contains_key("a/2"));
+    }
+
+    #[test]
+    fn secret_follows_only_the_same_host() {
+        let stored = parse_config(OLD).unwrap();
+        // host unchanged (even with other case / spaces): secret kept
+        let mut same = stored.redacted();
+        same.servers[0].host = " 192.168.1.10 ".into();
+        same.merge_secrets_from(&stored);
+        assert_eq!(same.servers[0].token_secret.as_deref(), Some("s3cret"));
+        // host changed and nothing typed: no secret
+        let mut moved = stored.redacted();
+        moved.servers[0].host = "10.9.9.9".into();
+        moved.merge_secrets_from(&stored);
+        assert_eq!(moved.servers[0].token_secret, None);
+        assert!(!moved.redacted().servers[0].has_secret);
+        // host changed but a new secret typed: it is used
+        let mut typed = stored.redacted();
+        typed.servers[0].host = "10.9.9.9".into();
+        typed.servers[0].token_secret = Some("new".into());
+        typed.merge_secrets_from(&stored);
+        assert_eq!(typed.servers[0].token_secret.as_deref(), Some("new"));
+        // same through a full Settings save
+        let mut ui = stored.redacted();
+        ui.servers[0].host = "10.9.9.9".into();
+        assert_eq!(stored.apply_settings(&ui).servers[0].token_secret, None);
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("homelab-tray-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn broken_config_is_set_aside_not_overwritten() {
+        let dir = temp_dir("broken");
+        let path = dir.join("config.json");
+        std::fs::write(&path, "{ this is not json").unwrap();
+        let c = load_and_migrate(&path);
+        assert_eq!(c, AppConfig::default());
+        assert!(!path.exists(), "broken file moved away");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config.json.broken-"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), "{ this is not json");
+        // a second broken file does not replace the first
+        std::fs::write(&path, "[1,").unwrap();
+        let _ = load_and_migrate(&path);
+        let n = std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".broken-")).count();
+        assert_eq!(n, 2);
+        // a missing file is not "broken"
+        let _ = load_and_migrate(&path);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_use_unique_temp_files_and_leave_none_behind() {
+        let dir = temp_dir("tmpname");
+        let path = dir.join("config.json");
+        let c = parse_config("{}").unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let (p, c) = (path.clone(), c.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        save_to(&p, &c).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["config.json".to_string()], "no temp file left");
+        assert_eq!(load_from(&path), c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_rewrite_does_not_deadlock_under_the_lock() {
+        let dir = temp_dir("migrate-lock");
+        let path = dir.join("config.json");
+        std::fs::write(&path, OLD).unwrap();
+        let lock = std::sync::Mutex::new(()); // a private lock: the global one is shared with other tests
+        {
+            let _g = lock.lock().unwrap(); // like save_config: loads while holding the lock
+            let c = load_and_migrate_with(&path, &lock);
+            assert_eq!(c.icons.get("srv1").map(String::as_str), Some("server"));
+            assert!(std::fs::read_to_string(&path).unwrap().contains("externaldrive"), "rewrite skipped while the lock is busy");
+        }
+        let _ = load_and_migrate_with(&path, &lock);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("externaldrive"), "migrated once the lock is free");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

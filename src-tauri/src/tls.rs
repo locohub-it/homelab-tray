@@ -113,6 +113,7 @@ pub fn pinned_client(expected: Option<String>, timeout: Duration) -> Result<Pinn
         .with_no_client_auth();
     let http = reqwest::Client::builder()
         .use_preconfigured_tls(cfg)
+        .redirect(reqwest::redirect::Policy::none()) // a redirect would send the API token to another host
         .timeout(timeout)
         .connect_timeout(timeout)
         .build()

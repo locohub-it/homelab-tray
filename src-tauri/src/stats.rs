@@ -182,19 +182,29 @@ pub fn parse_gpus(v: &Value) -> Option<Vec<GpuInfo>> {
     )
 }
 
+/// Most sensors taken from one answer of a temperature reader.
+pub const MAX_SENSORS_PER_READ: usize = 64;
+/// Longest accepted sensor key ("<chip>/<label>").
+pub const MAX_SENSOR_KEY: usize = 120;
+/// Most stored sensor choices per server.
+pub const MAX_SENSOR_CHOICES: usize = 256;
+
 /// Temperature reader answer: {"sensors":[{"chip","label","celsius","max","crit"}]}.
+/// Only the first 64 entries are looked at; a sensor whose key is longer than 120 characters is skipped.
 pub fn parse_temps(v: &Value) -> Option<Vec<TempInfo>> {
     let arr = v["sensors"].as_array()?;
     Some(
         arr.iter()
+            .take(MAX_SENSORS_PER_READ)
             .filter_map(|s| {
-                Some(TempInfo {
+                let t = TempInfo {
                     chip: s["chip"].as_str().unwrap_or("").to_string(),
                     label: s["label"].as_str().unwrap_or("").to_string(),
                     celsius: dbl(&s["celsius"])?,
                     max: dbl(&s["max"]),
                     crit: dbl(&s["crit"]),
-                })
+                };
+                (sensor_key(&t).chars().count() <= MAX_SENSOR_KEY).then_some(t)
             })
             .collect(),
     )
@@ -211,7 +221,7 @@ async fn get_json(url: &str) -> Option<Value> {
     if resp.status().as_u16() != 200 {
         return None;
     }
-    serde_json::from_str(&resp.text().await.ok()?).ok()
+    serde_json::from_str(&crate::http::read_text(resp, crate::http::MAX_BODY).await.ok()?).ok()
 }
 
 /// Key of a sensor in `tempSensors`: raw chip and label of the reader.
@@ -229,10 +239,15 @@ pub fn default_shown(celsius: f64) -> bool {
 pub fn record_defaults(choices: &mut HashMap<String, bool>, temps: &[TempInfo]) -> bool {
     let mut added = false;
     for t in temps {
-        choices.entry(sensor_key(t)).or_insert_with(|| {
-            added = true;
-            default_shown(t.celsius)
-        });
+        let key = sensor_key(t);
+        if choices.contains_key(&key) {
+            continue;
+        }
+        if choices.len() >= MAX_SENSOR_CHOICES || key.chars().count() > MAX_SENSOR_KEY {
+            continue; // a misbehaving reader cannot make the config grow without limit
+        }
+        choices.insert(key, default_shown(t.celsius));
+        added = true;
     }
     added
 }
@@ -520,6 +535,33 @@ mod tests {
     #[test]
     fn sensor_key_is_chip_slash_label() {
         assert_eq!(sensor_key(&ti("nct6779", "CPUTIN", 30.0)), "nct6779/CPUTIN");
+    }
+
+    #[test]
+    fn sensor_limits() {
+        // only the first 64 entries of an answer are used
+        let many: Vec<Value> = (0..100).map(|i| serde_json::json!({"chip":"c","label":format!("l{i}"),"celsius":40.0})).collect();
+        let t = parse_temps(&serde_json::json!({ "sensors": many })).unwrap();
+        assert_eq!(t.len(), MAX_SENSORS_PER_READ);
+        assert_eq!(t[63].label, "l63");
+        // a key longer than 120 characters is skipped, exactly 120 is fine
+        let ok = "x".repeat(MAX_SENSOR_KEY - 2); // "c/" + label = 120
+        let long = "x".repeat(MAX_SENSOR_KEY - 1);
+        let t = parse_temps(&serde_json::json!({"sensors":[
+            {"chip":"c","label":ok,"celsius":1.0},{"chip":"c","label":long,"celsius":1.0},{"chip":"d","label":"fine","celsius":1.0}]}))
+        .unwrap();
+        assert_eq!(t.iter().map(|x| x.label.len()).collect::<Vec<_>>(), vec![MAX_SENSOR_KEY - 2, 4]);
+        // the stored map of one server stops growing at 256 entries; stored choices still stay as they are
+        let mut choices: HashMap<String, bool> = HashMap::new();
+        let batch: Vec<TempInfo> = (0..300)
+            .map(|i| TempInfo { chip: "c".into(), label: format!("s{i}"), celsius: 40.0, max: None, crit: None })
+            .collect();
+        assert!(record_defaults(&mut choices, &batch));
+        assert_eq!(choices.len(), MAX_SENSOR_CHOICES);
+        choices.insert("c/s0".into(), false);
+        assert!(!record_defaults(&mut choices, &batch), "full: nothing more is added");
+        assert_eq!(choices.len(), MAX_SENSOR_CHOICES);
+        assert_eq!(choices["c/s0"], false);
     }
 
     #[test]

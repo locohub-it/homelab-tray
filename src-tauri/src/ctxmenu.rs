@@ -16,7 +16,6 @@ use tauri::menu::{ContextMenu, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 /// What the Customize window edits.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -251,7 +250,7 @@ pub fn handle_event(app: &AppHandle, id: &str) {
     let Some(action) = st.ctx_actions.lock().unwrap().remove(id) else { return };
     match action {
         CtxAction::OpenUrl(url) => {
-            let _ = app.opener().open_url(url, None::<&str>);
+            let _ = commands::open_http(app, &url);
         }
         CtxAction::CopyText(text) => {
             let _ = app.clipboard().write_text(text);

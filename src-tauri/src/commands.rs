@@ -32,6 +32,7 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
     config::load_and_migrate(&config_path(app))
 }
 
+/// Writes the config and tells everybody. The CALLER holds `config::CONFIG_LOCK` (it is not reentrant: do not take it here).
 fn store_config(app: &AppHandle, cfg: &AppConfig) -> Result<(), String> {
     config::save_to(&config_path(app), cfg)?;
     panel::apply_pin(app, cfg.pinned);
@@ -134,7 +135,7 @@ pub fn get_config(app: AppHandle) -> AppConfig {
 /// Saves what the Settings window edits (see `AppConfig::apply_settings`).
 #[tauri::command]
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
-    let _guard = config::CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = config::lock_config();
     let previous = load_config(&app);
     let cfg = previous.apply_settings(&config);
     if cfg.servers != previous.servers || cfg.expert.disk_health_active() != previous.expert.disk_health_active() {
@@ -151,19 +152,36 @@ pub fn save_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, Strin
 /// Opens the OS file picker for a configuration file; returns the path or None if cancelled.
 #[tauri::command]
 pub async fn pick_config_file(app: AppHandle) -> Result<Option<String>, String> {
+    let handle = app.clone();
+    let state = app.state::<AppState>();
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog().file().add_filter("JSON", &["json"]).blocking_pick_file()
+        handle.dialog().file().add_filter("JSON", &["json"]).blocking_pick_file()
     })
     .await
     .map_err(|e| e.to_string())?;
-    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+    let path = picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned());
+    if let Some(p) = &path {
+        // Only the file the user just chose may be imported (the UI cannot name any other path).
+        *state.picked_config.lock().unwrap() = Some(p.clone());
+    }
+    Ok(path)
 }
 
 /// Replaces the whole config with a file in HomeLab Tray or ProxmoxBar format (secrets included).
 #[tauri::command]
 pub fn import_config_from_file(app: AppHandle, path: String) -> Result<AppConfig, String> {
+    {
+        // one-shot: the path must be the one `pick_config_file` just returned
+        let st = app.state::<AppState>();
+        let mut picked = st.picked_config.lock().unwrap();
+        if picked.as_deref() != Some(path.as_str()) {
+            return Err("this file was not chosen with the file picker".into());
+        }
+        *picked = None;
+    }
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let cfg = config::import_config(&text)?;
+    let _guard = config::lock_config();
     *app.state::<AppState>().detector.lock().unwrap() = Default::default();
     app.state::<AppState>().disk_cache.clear();
     store_config(&app, &cfg)?;
@@ -193,9 +211,12 @@ pub async fn export_config(app: AppHandle) -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub fn set_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
-    let mut cfg = load_config(&app);
-    cfg.pinned = pinned;
-    config::save_to(&config_path(&app), &cfg)?;
+    {
+        let _guard = config::lock_config();
+        let mut cfg = load_config(&app);
+        cfg.pinned = pinned;
+        config::save_to(&config_path(&app), &cfg)?;
+    }
     panel::apply_pin(&app, pinned);
     let _ = app.emit("config-changed", ());
     Ok(())
@@ -220,7 +241,7 @@ pub fn save_customization(
     gpu: Option<String>,
     temp_sensors: Option<HashMap<String, bool>>,
 ) -> Result<(), String> {
-    let _guard = config::CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = config::lock_config();
     let mut cfg = load_config(&app);
     let is_server = cfg.server(&key).is_some();
     apply_customization(&mut cfg, &key, &name, &icon, url.as_deref(), ip.as_deref(), gpu.as_deref())?;
@@ -255,11 +276,18 @@ fn check_http(label: &str, v: &str) -> Result<(), String> {
 /// worked out again at the next read); `None` leaves them alone.
 pub fn apply_temp_sensors(cfg: &mut AppConfig, server_id: &str, choices: Option<HashMap<String, bool>>) {
     match choices {
-        Some(m) if !m.is_empty() => {
-            cfg.temp_sensors.insert(server_id.to_string(), m);
-        }
-        Some(_) => {
-            cfg.temp_sensors.remove(server_id);
+        Some(m) => {
+            // same limits as the reader answers: keys up to 120 characters, at most 256 choices
+            let m: HashMap<String, bool> = m
+                .into_iter()
+                .filter(|(k, _)| k.chars().count() <= stats::MAX_SENSOR_KEY)
+                .take(stats::MAX_SENSOR_CHOICES)
+                .collect();
+            if m.is_empty() {
+                cfg.temp_sensors.remove(server_id);
+            } else {
+                cfg.temp_sensors.insert(server_id.to_string(), m);
+            }
         }
         None => {}
     }
@@ -341,15 +369,22 @@ pub async fn fetch_fingerprint(host: String) -> Result<String, String> {
     client.seen_fingerprint().ok_or_else(|| "unreachable".to_string())
 }
 
+/// Secret used by "Test connection": the one typed in the form, otherwise the stored one, but the stored one only
+/// if host AND fingerprint are still the stored ones (a changed address must not receive the saved secret).
+pub fn secret_for_test(server: &ServerConfig, previous: &AppConfig) -> Option<String> {
+    server.token_secret.clone().filter(|s| !s.is_empty()).or_else(|| {
+        let p = previous.server(&server.id)?;
+        let same = config::same_host(&p.host, &server.host)
+            && crate::tls::fingerprints_match(&p.fingerprint, &server.fingerprint);
+        if same { p.token_secret.clone().filter(|s| !s.is_empty()) } else { None }
+    })
+}
+
 /// Returns the number of visible nodes, or an error code.
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, server: ServerConfig) -> Result<usize, String> {
     let previous = load_config(&app);
-    let secret = server
-        .token_secret
-        .clone()
-        .filter(|s| !s.is_empty())
-        .or_else(|| previous.server(&server.id).and_then(|p| p.token_secret.clone()));
+    let secret = secret_for_test(&server, &previous);
     let client = ProxmoxClient::new(&server, secret, true).map_err(|e| e.code())?;
     client.check().await.map_err(|e| e.code())
 }
@@ -381,18 +416,25 @@ pub fn setup_ssh_key(app: AppHandle, host: String, user: Option<String>) -> Resu
 
 #[tauri::command]
 pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
-    let parsed = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+    open_http(&app, &url)
+}
+
+/// The one way the app opens a link in the browser: only http:// and https:// (a URL can come from an imported file).
+pub fn open_http(app: &AppHandle, url: &str) -> Result<(), String> {
+    if !crate::http::is_http_url(url) {
         return Err("only http(s) URLs can be opened".into());
     }
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    app.opener().open_url(url.trim(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn open_config_file(app: AppHandle) -> Result<(), String> {
     let path = config_path(&app);
     if !path.exists() {
-        config::save_to(&path, &load_config(&app))?;
+        let _guard = config::lock_config();
+        if !path.exists() {
+            config::save_to(&path, &load_config(&app))?;
+        }
     }
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -525,6 +567,45 @@ mod tests {
         cfg.url_overrides.insert("x".into(), "http://a".into());
         apply_customization(&mut cfg, "x", "N", "", None, None, None).unwrap();
         assert_eq!(cfg.url_overrides["x"], "http://a");
+    }
+
+    #[test]
+    fn test_connection_secret_only_for_the_same_server() {
+        let stored = config::parse_config(
+            r#"{"servers":[{"id":"a","host":"10.0.0.1:8006","fingerprint":"AA:BB:CC","tokenId":"t@pve!x","tokenSecret":"s3cret"}]}"#,
+        )
+        .unwrap();
+        let req = |host: &str, fp: &str, secret: Option<&str>| ServerConfig {
+            id: "a".into(),
+            host: host.into(),
+            fingerprint: fp.into(),
+            token_secret: secret.map(String::from),
+            ..Default::default()
+        };
+        // unchanged host and fingerprint (fingerprint format does not matter): stored secret
+        assert_eq!(secret_for_test(&req("10.0.0.1:8006", "aa:bb:cc", None), &stored).as_deref(), Some("s3cret"));
+        assert_eq!(secret_for_test(&req("10.0.0.1:8006", "AABBCC", Some("")), &stored).as_deref(), Some("s3cret"));
+        // another host or another fingerprint: nothing is sent
+        assert_eq!(secret_for_test(&req("10.9.9.9:8006", "AA:BB:CC", None), &stored), None);
+        assert_eq!(secret_for_test(&req("10.0.0.1:8006", "11:22:33", None), &stored), None);
+        // a typed secret always wins; an unknown id has no stored secret
+        assert_eq!(secret_for_test(&req("10.9.9.9", "", Some("typed")), &stored).as_deref(), Some("typed"));
+        let mut other = req("10.0.0.1:8006", "AA:BB:CC", None);
+        other.id = "zzz".into();
+        assert_eq!(secret_for_test(&other, &stored), None);
+    }
+
+    #[test]
+    fn temp_sensor_choices_are_capped() {
+        let mut cfg = AppConfig::default();
+        let mut m: HashMap<String, bool> = (0..400).map(|i| (format!("chip/s{i}"), true)).collect();
+        m.insert("x".repeat(121), true);
+        apply_temp_sensors(&mut cfg, "s1", Some(m));
+        assert_eq!(cfg.temp_sensors["s1"].len(), stats::MAX_SENSOR_CHOICES);
+        assert!(cfg.temp_sensors["s1"].keys().all(|k| k.len() <= stats::MAX_SENSOR_KEY));
+        // only too-long keys: nothing is stored
+        apply_temp_sensors(&mut cfg, "s2", Some([("y".repeat(200), true)].into()));
+        assert!(!cfg.temp_sensors.contains_key("s2"));
     }
 
     #[test]

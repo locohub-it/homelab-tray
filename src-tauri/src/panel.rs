@@ -158,6 +158,7 @@ fn save_origin_later(app: &AppHandle) {
         }
         let Some(w) = app.get_webview_window(PANEL) else { return };
         let Ok(p) = w.outer_position() else { return };
+        let _guard = config::lock_config();
         let mut cfg = load_config(&app);
         cfg.pinned_origin = Some(PinPoint { x: p.x as f64, y: p.y as f64 });
         let _ = config::save_to(&crate::commands::config_path(&app), &cfg);
@@ -278,6 +279,7 @@ fn save_settings_size_later(app: &AppHandle) {
         if lw < SETTINGS_MIN.0 - 1.0 || lh < SETTINGS_MIN.1 - 1.0 {
             return;
         }
+        let _guard = config::lock_config();
         let mut cfg = load_config(&app);
         let new = config::WinSize { w: lw.round(), h: lh.round() };
         if cfg.settings_size != Some(new) {
@@ -353,7 +355,7 @@ fn taskbar_is_light() -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("reg")
+        let out = std::process::Command::new(crate::http::system32("reg.exe"))
             .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "SystemUsesLightTheme"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .output();

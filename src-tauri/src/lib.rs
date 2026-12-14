@@ -6,6 +6,7 @@ mod ctxmenu;
 mod detect;
 mod disks;
 mod docker;
+mod http;
 mod iconmap;
 mod panel;
 mod power;

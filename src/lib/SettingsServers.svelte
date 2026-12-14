@@ -8,10 +8,10 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Minus from "@lucide/svelte/icons/minus";
   import HelpModal from "./HelpModal.svelte";
-  import composeText from "../../extras/docker-socket-proxy.yml?raw";
+  import composeText from "../../extras/docker-reader/docker-compose.yml?raw";
 
   // Port taken from the compose file (left number of the "ports:" mapping).
-  const composePort = /^\s*-\s*"?(\d+):\d+"?/m.exec(composeText.slice(composeText.indexOf("ports:")))?.[1] ?? "2375";
+  const composePort = /^\s*-\s*"?(\d+):\d+"?/m.exec(composeText.slice(composeText.indexOf("ports:")))?.[1] ?? "9403";
   let showHelp = $state(false);
   const TEMP_CMD =
     "curl -fsSL https://raw.githubusercontent.com/locohub-it/homelab-tray/main/extras/temp-reader/install.sh | bash";

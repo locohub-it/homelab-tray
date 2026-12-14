@@ -119,7 +119,7 @@ pub fn read_table() -> HashMap<String, String> {
     }
     #[cfg(windows)]
     {
-        run("arp", &["-a"]).map(|t| parse_arp_windows(&t)).unwrap_or_default()
+        run(&crate::http::system32("arp.exe"), &["-a"]).map(|t| parse_arp_windows(&t)).unwrap_or_default()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

@@ -26,7 +26,7 @@ pub async fn fetch(base_url: &str) -> Result<Vec<DockerContainer>, String> {
     if resp.status().as_u16() != 200 {
         return Err(format!("http {}", resp.status().as_u16()));
     }
-    let body = resp.text().await.map_err(|e| e.to_string())?;
+    let body = crate::http::read_text(resp, crate::http::MAX_BODY).await?;
     let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     Ok(parse_containers(&v, &host))
 }
@@ -200,7 +200,7 @@ pub async fn fetch_stats(base_url: &str, container: &str) -> Option<ContainerSta
             if r.status().as_u16() != 200 {
                 return None;
             }
-            serde_json::from_str::<Value>(&r.text().await.ok()?).ok()
+            serde_json::from_str::<Value>(&crate::http::read_text(r, crate::http::MAX_BODY).await.ok()?).ok()
         }
     };
     let (stats, info) = futures::join!(get(build("stats", true)?), get(build("json", false)?));
@@ -228,7 +228,7 @@ pub async fn fetch_size(base_url: &str, container: &str) -> Option<f64> {
     if r.status().as_u16() != 200 {
         return None;
     }
-    parse_size_rootfs(&serde_json::from_str::<Value>(&r.text().await.ok()?).ok()?)
+    parse_size_rootfs(&serde_json::from_str::<Value>(&crate::http::read_text(r, crate::http::MAX_BODY).await.ok()?).ok()?)
 }
 
 #[cfg(test)]

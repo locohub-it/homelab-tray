@@ -187,7 +187,7 @@ impl ProxmoxClient {
         match req.send().await {
             Ok(r) => {
                 let code = r.status().as_u16();
-                Ok((code, r.text().await.unwrap_or_default()))
+                Ok((code, crate::http::read_text(r, crate::http::MAX_BODY).await.unwrap_or_default()))
             }
             Err(e) => {
                 *self.last_error.lock().unwrap() = Some(error_chain(&e));
@@ -229,7 +229,7 @@ impl ProxmoxClient {
         match req.send().await {
             Ok(r) => {
                 let code = r.status().as_u16();
-                let body = r.text().await.unwrap_or_default();
+                let body = crate::http::read_text(r, crate::http::MAX_BODY).await.unwrap_or_default();
                 if code == 401 || code == 403 {
                     return Err(PveError::Auth(code));
                 }
