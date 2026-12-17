@@ -16,7 +16,7 @@ A small tray / menu-bar app for **Windows, macOS and Linux** that lists the VMs,
 </picture>
 </details>
 
-_Pictures of version 0.2 (preview) with invented data._
+_Pictures of version 0.3 with invented data._
 
 Features
 
