@@ -247,3 +247,13 @@ button { font: inherit; color: inherit; }
 .stat .fill.has-inner { min-width: 3px; }
 .stat .inner { position: absolute; left: 0; top: 0; bottom: 0; min-width: 3px; max-width: 100%; background: var(--orange); border-radius: 99px; }
 .stat .bar-gap { flex: 1; min-width: 2em; }
+
+/* ---- detached card (the panel window showing one machine) ---- */
+.card-view { padding-bottom: 0.5em; }
+.card-head { display: flex; align-items: center; gap: 0.5em; padding: 0.6em 0.7em 0.35em 0.9em; cursor: grab; }
+/* only the buttons take clicks: everything else is the drag handle */
+.card-head > :not(button) { pointer-events: none; }
+.card-head .cname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card-head .csub { font-size: 0.82em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.card-view .stats, .card-view .stats.server, .card-view .stats.sub { padding-left: 0.9em; padding-right: 0.9em; }
+.card-note { padding: 0.15em 0.9em 0.45em; }

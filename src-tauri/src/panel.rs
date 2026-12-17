@@ -1,7 +1,7 @@
 //! Tray icon, panel window (borderless, under the tray icon) and settings window.
 
 use crate::commands::{load_config, request_refresh};
-use crate::config::{self, PinPoint};
+use crate::config::{self, AppConfig, PinPoint};
 use crate::ctxmenu::CustomizeTarget;
 use crate::state::{AppState, TrayItems};
 use std::sync::atomic::Ordering;
@@ -49,6 +49,10 @@ fn hide_on_blur(app: &AppHandle) {
     if st.pinned.load(Ordering::SeqCst) {
         return;
     }
+    // The detached card (or nothing) is shown: only the full panel hides on blur.
+    if !st.panel_visible.load(Ordering::SeqCst) {
+        return;
+    }
     // A native context menu of the panel is open: losing focus is expected.
     if st.ctx_until.lock().unwrap().map_or(false, |t| t > Instant::now()) {
         return;
@@ -61,43 +65,58 @@ fn hide_on_blur(app: &AppHandle) {
     }
 }
 
-/// Hides the panel and tells the UI (it stops the live polling).
+/// Is a card detached? (the window rests as that card instead of disappearing)
+pub fn rests_as_card(cfg: &AppConfig) -> bool {
+    cfg.detached.as_deref().map_or(false, |d| !d.trim().is_empty())
+}
+
+/// Closes the full panel. With a detached card the same window goes back to the card; otherwise it hides
+/// and the UI stops the live polling.
 pub fn hide_panel(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(PANEL) {
-        let _ = w.hide();
-    }
     let st = app.state::<AppState>();
+    if !st.panel_visible.load(Ordering::SeqCst) && st.card_mode.load(Ordering::SeqCst) {
+        return; // only the card is there
+    }
     // Like ProxmoxBar: closing the panel after seeing it clears the red dots.
     if st.panel_visible.load(Ordering::SeqCst) {
         st.detector.lock().unwrap().clear_flags();
         st.snapshot.lock().unwrap().flagged.clear();
     }
     st.panel_visible.store(false, Ordering::SeqCst);
+    if rests_as_card(&load_config(app)) {
+        show_card(app);
+        return;
+    }
+    if let Some(w) = app.get_webview_window(PANEL) {
+        let _ = w.hide();
+    }
     let _ = app.emit("panel-visible", false);
 }
 
 pub fn hide_unless_pinned(app: &AppHandle) {
-    if !app.state::<AppState>().pinned.load(Ordering::SeqCst) {
+    let st = app.state::<AppState>();
+    if !st.pinned.load(Ordering::SeqCst) && st.panel_visible.load(Ordering::SeqCst) {
         hide_panel(app);
     }
 }
 
 pub fn toggle_panel(app: &AppHandle) {
-    let Some(w) = app.get_webview_window(PANEL) else { return };
-    if w.is_visible().unwrap_or(false) {
+    let st = app.state::<AppState>();
+    if st.panel_visible.load(Ordering::SeqCst) {
         hide_panel(app);
         return;
     }
-    let st = app.state::<AppState>();
     let recent = st.last_blur_hide.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(300));
     if !recent {
         show_panel(app);
     }
 }
 
+/// Shows the full panel (in the same window, over the card if there is one).
 pub fn show_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window(PANEL) else { return };
     let st = app.state::<AppState>();
+    set_card_mode(app, false);
     let mut placed = false;
     if st.pinned.load(Ordering::SeqCst) {
         if let Some(o) = load_config(app).pinned_origin {
@@ -117,11 +136,71 @@ pub fn show_panel(app: &AppHandle) {
     request_refresh(app, false);
 }
 
+/// The window becomes the small card of the detached machine: always on top, no focus, at its own position.
+/// It counts as visible for the UI (live polling runs for that one machine).
+fn show_card(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(PANEL) else { return };
+    let was_visible = w.is_visible().unwrap_or(false);
+    set_card_mode(app, true);
+    let _ = w.set_always_on_top(true);
+    let placed = load_config(app).detached_origin.map_or(false, |o| move_to_origin(app, &w, o));
+    if !placed && !was_visible {
+        position_panel(app, &w);
+    }
+    let _ = w.show();
+    let _ = app.emit("panel-visible", true);
+}
+
+/// Shows the card at startup / after the config says so, unless something is already on screen.
+pub fn ensure_card(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if st.card_mode.load(Ordering::SeqCst) || st.panel_visible.load(Ordering::SeqCst) {
+        return;
+    }
+    if rests_as_card(&load_config(app)) {
+        show_card(app);
+    }
+}
+
+fn set_card_mode(app: &AppHandle, card: bool) {
+    app.state::<AppState>().card_mode.store(card, Ordering::SeqCst);
+    let _ = app.emit("panel-mode", card);
+}
+
+/// "Detach card": remember the machine, keep the card where it already was (first time: where the panel is),
+/// and turn the panel window into the card.
+pub fn detach_card(app: &AppHandle, id: String) {
+    let here = app.get_webview_window(PANEL).and_then(|w| w.outer_position().ok());
+    {
+        let _guard = config::lock_config();
+        let mut cfg = load_config(app);
+        cfg.detached = Some(id);
+        if cfg.detached_origin.is_none() {
+            cfg.detached_origin = here.map(|p| PinPoint { x: p.x as f64, y: p.y as f64 });
+        }
+        let _ = config::save_to(&crate::commands::config_path(app), &cfg);
+    }
+    let _ = app.emit("config-changed", ());
+    hide_panel(app); // the full panel closes -> the card appears
+}
+
+/// "Back to the panel": forget the card and show the full panel.
+pub fn reattach_card(app: &AppHandle) {
+    {
+        let _guard = config::lock_config();
+        let mut cfg = load_config(app);
+        cfg.detached = None;
+        let _ = config::save_to(&crate::commands::config_path(app), &cfg);
+    }
+    let _ = app.emit("config-changed", ());
+    show_panel(app);
+}
+
 fn mark_programmatic(app: &AppHandle) {
     *app.state::<AppState>().programmatic_move.lock().unwrap() = Some(Instant::now());
 }
 
-/// Moves the pinned panel to its remembered position if that is still on a monitor.
+/// Moves the window to a remembered position (pinned panel or card) if that is still on a monitor.
 fn move_to_origin(app: &AppHandle, w: &WebviewWindow, o: PinPoint) -> bool {
     let mons = w.available_monitors().unwrap_or_default();
     let on_screen = mons.iter().any(|m| {
@@ -135,32 +214,40 @@ fn move_to_origin(app: &AppHandle, w: &WebviewWindow, o: PinPoint) -> bool {
     w.set_position(PhysicalPosition::new(o.x as i32, o.y as i32)).is_ok()
 }
 
-/// The user moved the (pinned) panel: remember where, saved 0.4 s after the last move.
+/// The user moved the card or the pinned panel: remember where, saved 0.4 s after the last move.
 fn on_moved(app: &AppHandle) {
     let st = app.state::<AppState>();
-    if !st.pinned.load(Ordering::SeqCst) || !st.panel_visible.load(Ordering::SeqCst) {
+    let card = st.card_mode.load(Ordering::SeqCst);
+    if !card && !(st.pinned.load(Ordering::SeqCst) && st.panel_visible.load(Ordering::SeqCst)) {
         return;
     }
     if st.programmatic_move.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(500)) {
         return;
     }
-    save_origin_later(app);
+    save_origin_later(app, card);
 }
 
-fn save_origin_later(app: &AppHandle) {
+/// `card`: the position belongs to the detached card, otherwise to the pinned panel.
+fn save_origin_later(app: &AppHandle, card: bool) {
     let gen = app.state::<AppState>().origin_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(400)).await;
         let st = app.state::<AppState>();
-        if st.origin_gen.load(Ordering::SeqCst) != gen {
+        // Superseded by a newer move, or the window changed mode meanwhile (its position is not ours any more).
+        if st.origin_gen.load(Ordering::SeqCst) != gen || st.card_mode.load(Ordering::SeqCst) != card {
             return;
         }
         let Some(w) = app.get_webview_window(PANEL) else { return };
         let Ok(p) = w.outer_position() else { return };
         let _guard = config::lock_config();
         let mut cfg = load_config(&app);
-        cfg.pinned_origin = Some(PinPoint { x: p.x as f64, y: p.y as f64 });
+        let point = Some(PinPoint { x: p.x as f64, y: p.y as f64 });
+        if card {
+            cfg.detached_origin = point;
+        } else {
+            cfg.pinned_origin = point;
+        }
         let _ = config::save_to(&crate::commands::config_path(&app), &cfg);
     });
 }
@@ -170,9 +257,10 @@ pub fn apply_pin(app: &AppHandle, pinned: bool) {
     app.state::<AppState>().pinned.store(pinned, Ordering::SeqCst);
     let Some(w) = app.get_webview_window(PANEL) else { return };
     let _ = w.set_always_on_top(true);
-    if w.is_visible().unwrap_or(false) {
+    // The card is not the panel: a Settings save must not move it under the tray icon.
+    if w.is_visible().unwrap_or(false) && !app.state::<AppState>().card_mode.load(Ordering::SeqCst) {
         if pinned {
-            save_origin_later(app);
+            save_origin_later(app, false);
         } else {
             position_panel(app, &w);
         }
@@ -450,7 +538,15 @@ pub fn setup_tray(app: &AppHandle, icon_name: &str) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_reg_light;
+    use super::{parse_reg_light, rests_as_card};
+    use crate::config::parse_config;
+
+    #[test]
+    fn card_is_the_rest_state_only_with_a_detached_machine() {
+        assert!(!rests_as_card(&parse_config("{}").unwrap()));
+        assert!(!rests_as_card(&parse_config(r#"{"detached":"  "}"#).unwrap()));
+        assert!(rests_as_card(&parse_config(r#"{"detached":"srv:s1"}"#).unwrap()));
+    }
 
     #[test]
     fn reads_windows_theme_value() {

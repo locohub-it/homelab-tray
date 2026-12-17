@@ -85,7 +85,10 @@ pub struct AppState {
     /// Generation counter for the debounced "save Settings window size".
     pub settings_size_gen: AtomicU64,
     pub pinned: AtomicBool,
+    /// The full panel is shown (not the detached card, not hidden).
     pub panel_visible: AtomicBool,
+    /// The window currently shows the detached card.
+    pub card_mode: AtomicBool,
     pub last_refresh: Mutex<Option<Instant>>,
     /// When the panel was last hidden because it lost focus (to ignore the tray click that caused it).
     pub last_blur_hide: Mutex<Option<Instant>>,
@@ -106,8 +109,8 @@ pub struct AppState {
     /// Path returned by the last file picker for "Import"; `import_config_from_file` accepts only this one.
     pub picked_config: Mutex<Option<String>>,
     pub customize_target: Mutex<Option<CustomizeTarget>>,
-    /// Moves caused by the app itself (not by the user dragging) are not saved as the pinned position.
+    /// Moves caused by the app itself (not by the user dragging) are not saved as the pinned / card position.
     pub programmatic_move: Mutex<Option<Instant>>,
-    /// Generation counter for the debounced "save pinned position".
+    /// Generation counter for the debounced "save pinned / card position".
     pub origin_gen: AtomicU64,
 }

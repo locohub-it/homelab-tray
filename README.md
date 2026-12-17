@@ -27,6 +27,7 @@ Features
 - **Right click** opens a native menu: open the page / Proxmox, copy the IP, connect via SSH (servers, LXC and Docker containers inside an LXC), Customize (name, icon, URL, IP, GPU reader).
 - **Notifications** when a running VM / LXC / container stops or a server stops answering (once per event). The row gets a red dot and the tray icon shows a badge until everything runs again. Hover an unreachable server to read the exact error.
 - **Pin** keeps the panel on top and lets you drag it by its title; the position is remembered.
+- **Detach card**: right click a server, VM, LXC or Docker container > Detach card to keep one machine's live stats in a small always-on-top card you can drag (position remembered). A tray click still shows the full panel; the card's "Back to the panel" button brings the panel back.
 - **SSH** opens your terminal (macOS: Terminal, iTerm, Ghostty, Warp; Windows: Windows Terminal, PowerShell, Command Prompt; Linux: the usual emulators). Settings > Servers > **Passwordless SSH access** creates a key and copies it to the server.
 - Self-signed Proxmox certificates are supported by **pinning the certificate fingerprint** (trust on first use, you confirm it in Settings).
 - Follows the system light / dark theme (also the Windows taskbar theme for the tray icon), adjustable size, a choice of eight tray icons (rack, stack, drive, chip, home, cube, pulse, cloud; Settings > Appearance), English and Italian (add your language by dropping a JSON file, see [CONTRIBUTING.md](CONTRIBUTING.md)).

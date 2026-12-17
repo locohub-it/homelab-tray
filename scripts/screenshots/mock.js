@@ -41,6 +41,7 @@
     urlOverrides: {}, ipOverrides: {}, names: {}, icons: { "pve2/200": "layers" }, gpuMonitors: { "pve2/201": "http://192.168.1.32:9401" },
     refreshSeconds: 300, resourceAlerts: { enabled: true, cpu: 90, ram: 90, disk: 90, minutes: 10 },
     expert: { enabled: true, guestPower: true, nodePower: false, diskHealth: true }, textScale: 1.2, notifications: true, pinned: false,
+    detached: q.get("detached"),
     terminalApp: "", menuBarIcon: "rack", language: q.get("lang") || "en",
   };
 
@@ -69,6 +70,7 @@
   const commands = {
     get_config: () => structuredClone(config),
     get_snapshot: () => snapshot,
+    get_panel_state: () => ({ card: !!q.get("detached"), visible: true }),
     get_live: ({ ids }) => Object.fromEntries(ids.filter((i) => live[i]).map((i) => [i, live[i]])),
     get_temp_sensors: () => [
       ["coretemp", "Package id 0", 47, true], ["nvme", "Composite", 39, true], ["nct6779", "SYSTIN", 114, false],

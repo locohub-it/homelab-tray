@@ -7,6 +7,7 @@ export interface MenuLabels {
   copyIp: string;
   ssh: string;
   customize: string;
+  detach: string;
   /** expert mode texts ("<action>.menu" / ".title" / ".body" / ".doing" + shared ones) */
   power: Record<string, string>;
 }
@@ -50,6 +51,8 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openConfigFile: () => invoke<void>("open_config_file"),
   openSettings: () => invoke<void>("open_settings"),
+  reattachCard: () => invoke<void>("reattach_card"),
+  getPanelState: () => invoke<{ card: boolean; visible: boolean }>("get_panel_state"),
   hidePanel: () => invoke<void>("hide_panel"),
   quit: () => invoke<void>("quit_app"),
   resizePanel: (width: number, height: number) => invoke<void>("resize_panel", { width, height }),

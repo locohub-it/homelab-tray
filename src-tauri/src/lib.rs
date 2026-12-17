@@ -58,6 +58,8 @@ pub fn run() {
             commands::open_config_file,
             commands::open_settings,
             commands::hide_panel,
+            commands::reattach_card,
+            commands::get_panel_state,
             commands::quit_app,
             commands::resize_panel,
             commands::set_labels,

@@ -34,6 +34,8 @@ pub enum CtxAction {
     CopyText(String),
     Ssh(Job),
     Customize(CustomizeTarget),
+    /// Shows this machine as the detached card; the value is its live id (see `live_id`).
+    Detach(String),
     /// expert mode: asks for confirmation, then sends the command
     Power(PowerCall),
 }
@@ -45,6 +47,7 @@ pub enum Label {
     CopyIp,
     Ssh,
     Customize,
+    Detach,
     Power(PowerAction),
 }
 
@@ -61,6 +64,15 @@ fn item(label: Label, action: CtxAction) -> Entry {
 fn display_name(cfg: &AppConfig, key: &str, original: &str) -> String {
     let n = cfg.names.get(key).map(|s| s.trim()).unwrap_or("");
     if n.is_empty() { original.to_string() } else { n.to_string() }
+}
+
+/// The id the panel passes to `get_live` for a row (also the value stored in `detached`).
+pub fn live_id(kind: &str, id: &str, parent: Option<&str>) -> String {
+    match (kind, parent) {
+        ("server", _) => format!("srv:{id}"),
+        ("container", Some(p)) => format!("c:{p}|{id}"),
+        _ => id.to_string(),
+    }
 }
 
 fn power_item(action: PowerAction, call: PowerCall) -> Entry {
@@ -107,6 +119,7 @@ pub fn entries(snap: &Snapshot, cfg: &AppConfig, kind: &str, id: &str, parent: O
                 }
                 out.push(Entry::Separator);
             }
+            out.push(item(Label::Detach, CtxAction::Detach(live_id("guest", &row.id, None))));
             out.push(item(
                 Label::Customize,
                 CtxAction::Customize(CustomizeTarget { key: row.id.clone(), original: row.name.clone(), kind: "guest".into() }),
@@ -137,6 +150,7 @@ pub fn entries(snap: &Snapshot, cfg: &AppConfig, kind: &str, id: &str, parent: O
                 out.push(power_item(PowerAction::NodeShutdown, call(PowerAction::NodeShutdown)));
                 out.push(Entry::Separator);
             }
+            out.push(item(Label::Detach, CtxAction::Detach(live_id("server", &sec.id, None))));
             out.push(item(
                 Label::Customize,
                 CtxAction::Customize(CustomizeTarget { key: sec.id.clone(), original: sec.name.clone(), kind: "server".into() }),
@@ -160,6 +174,7 @@ pub fn entries(snap: &Snapshot, cfg: &AppConfig, kind: &str, id: &str, parent: O
             if !out.is_empty() {
                 out.push(Entry::Separator);
             }
+            out.push(item(Label::Detach, CtxAction::Detach(live_id("container", &c.id, Some(&row.id)))));
             out.push(item(
                 Label::Customize,
                 CtxAction::Customize(CustomizeTarget {
@@ -184,6 +199,7 @@ pub struct MenuLabels {
     pub copy_ip: String,
     pub ssh: String,
     pub customize: String,
+    pub detach: String,
     /// Expert mode texts: "<action>.menu" / ".title" / ".body" / ".doing" and the shared ones (see `power::texts`).
     #[serde(default)]
     pub power: std::collections::HashMap<String, String>,
@@ -196,6 +212,7 @@ fn label_text(l: &Label, t: &MenuLabels) -> String {
         Label::CopyIp => t.copy_ip.clone(),
         Label::Ssh => t.ssh.clone(),
         Label::Customize => t.customize.clone(),
+        Label::Detach => t.detach.clone(),
         Label::Power(a) => t.power.get(&format!("{}.menu", a.text_key())).cloned().unwrap_or_else(|| a.text_key().to_string()),
     }
 }
@@ -263,6 +280,7 @@ pub fn handle_event(app: &AppHandle, id: &str) {
             panel::hide_unless_pinned(app);
             panel::open_customize(app, target);
         }
+        CtxAction::Detach(id) => panel::detach_card(app, id),
         CtxAction::Power(call) => {
             // Native confirmation dialog (non-blocking); the command is sent only after "yes".
             let texts = st.ctx_power_texts.lock().unwrap().clone();
@@ -336,7 +354,7 @@ mod tests {
     fn lxc_guest_menu() {
         let s = snap(vec![guest("s1/101", GuestKind::Lxc, false, Some("10.0.0.9"), false)]);
         let e = entries(&s, &cfg(), "guest", "s1/101", None);
-        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:8080\")", "OpenProxmox", "CopyIp", "Ssh", "-", "Customize"]);
+        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:8080\")", "OpenProxmox", "CopyIp", "Ssh", "-", "Detach", "Customize"]);
         match &e[3] {
             Entry::Item { action: Some(CtxAction::Ssh(Job::Command(a))), .. } => {
                 assert_eq!(ssh::render_sh(a), "ssh -t admin@10.0.0.2 pct enter 101");
@@ -349,14 +367,14 @@ mod tests {
     fn vm_without_ip_and_proxmox_page() {
         let s = snap(vec![guest("s1/100", GuestKind::Vm, true, None, false)]);
         let e = entries(&s, &cfg(), "guest", "s1/100", None);
-        assert_eq!(labels(&e), ["OpenProxmox", "CopyIp(off)", "-", "Customize"]);
+        assert_eq!(labels(&e), ["OpenProxmox", "CopyIp(off)", "-", "Detach", "Customize"]);
     }
 
     #[test]
     fn server_menu() {
         let s = snap(vec![]);
         let e = entries(&s, &cfg(), "server", "s1", None);
-        assert_eq!(labels(&e), ["OpenProxmox", "Ssh", "-", "Customize"]);
+        assert_eq!(labels(&e), ["OpenProxmox", "Ssh", "-", "Detach", "Customize"]);
         match &e[0] {
             Entry::Item { action: Some(CtxAction::OpenUrl(u)), .. } => assert_eq!(u, "https://10.0.0.2:8006/"),
             _ => panic!(),
@@ -367,7 +385,7 @@ mod tests {
     fn container_menu_ssh_only_inside_lxc() {
         let lxc = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, true)]);
         let e = entries(&lxc, &cfg(), "container", "dk/app", Some("s1/101"));
-        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:80\")", "Ssh", "-", "Customize"]);
+        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:80\")", "Ssh", "-", "Detach", "Customize"]);
         match &e[1] {
             Entry::Item { action: Some(CtxAction::Ssh(Job::Command(a))), .. } => {
                 assert_eq!(ssh::render_sh(a), "ssh -t admin@10.0.0.2 pct exec 101 -- docker exec -it app sh");
@@ -376,20 +394,35 @@ mod tests {
         }
         let vm = snap(vec![guest("s1/101", GuestKind::Vm, true, None, true)]);
         let e = entries(&vm, &cfg(), "container", "dk/app", Some("s1/101"));
-        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:80\")", "-", "Customize"]);
+        assert_eq!(labels(&e), ["Open(\"http://10.0.0.9:80\")", "-", "Detach", "Customize"]);
+    }
+
+    #[test]
+    fn detach_item_for_every_row_kind_with_the_live_id() {
+        let lxc = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, true)]);
+        let find = |e: Vec<Entry>| {
+            e.into_iter().find_map(|x| match x {
+                Entry::Item { action: Some(CtxAction::Detach(id)), .. } => Some(id),
+                _ => None,
+            })
+        };
+        assert_eq!(find(entries(&lxc, &cfg(), "guest", "s1/101", None)).as_deref(), Some("s1/101"));
+        assert_eq!(find(entries(&lxc, &cfg(), "server", "s1", None)).as_deref(), Some("srv:s1"));
+        assert_eq!(find(entries(&lxc, &cfg(), "container", "dk/app", Some("s1/101"))).as_deref(), Some("c:s1/101|dk/app"));
+        assert_eq!(live_id("container", "dk/app", Some("s1/101")), "c:s1/101|dk/app");
     }
 
     #[test]
     fn expert_off_has_no_power_items() {
         let s = snap(vec![guest("s1/101", GuestKind::Lxc, false, Some("10.0.0.9"), false)]);
         for c in [expert_cfg(true, true, false), cfg()] {
-            assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)), ["Open(\"http://10.0.0.9:8080\")", "OpenProxmox", "CopyIp", "Ssh", "-", "Customize"]);
-            assert_eq!(labels(&entries(&s, &c, "server", "s1", None)), ["OpenProxmox", "Ssh", "-", "Customize"]);
+            assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)), ["Open(\"http://10.0.0.9:8080\")", "OpenProxmox", "CopyIp", "Ssh", "-", "Detach", "Customize"]);
+            assert_eq!(labels(&entries(&s, &c, "server", "s1", None)), ["OpenProxmox", "Ssh", "-", "Detach", "Customize"]);
         }
         // master on, both features off
         let c = expert_cfg(false, false, true);
-        assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)).len(), 6);
-        assert_eq!(labels(&entries(&s, &c, "server", "s1", None)).len(), 4);
+        assert_eq!(labels(&entries(&s, &c, "guest", "s1/101", None)).len(), 7);
+        assert_eq!(labels(&entries(&s, &c, "server", "s1", None)).len(), 5);
     }
 
     #[test]
@@ -399,7 +432,7 @@ mod tests {
         let e = entries(&snap(vec![g.clone()]), &c, "guest", "s1/101", None);
         assert_eq!(
             labels(&e),
-            ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Shutdown)", "Power(Reboot)", "Power(Stop)", "-", "Customize"]
+            ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Shutdown)", "Power(Reboot)", "Power(Stop)", "-", "Detach", "Customize"]
         );
         match &e[5] {
             Entry::Item { action: Some(CtxAction::Power(p)), .. } => {
@@ -410,7 +443,7 @@ mod tests {
         }
         g.running = false;
         let e = entries(&snap(vec![g]), &c, "guest", "s1/101", None);
-        assert_eq!(labels(&e), ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Start)", "-", "Customize"]);
+        assert_eq!(labels(&e), ["OpenProxmox", "CopyIp(off)", "Ssh", "-", "Power(Start)", "-", "Detach", "Customize"]);
         // guest power off, node power on: guests get nothing
         let e = entries(&snap(vec![guest("s1/101", GuestKind::Lxc, true, None, false)]), &expert_cfg(false, true, true), "guest", "s1/101", None);
         assert!(!labels(&e).iter().any(|l| l.starts_with("Power")));
@@ -423,7 +456,7 @@ mod tests {
         let s = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, false), stopped]);
         let c = expert_cfg(true, true, true);
         let e = entries(&s, &c, "server", "s1", None);
-        assert_eq!(labels(&e), ["OpenProxmox", "Ssh", "-", "Power(NodeReboot)", "Power(NodeShutdown)", "-", "Customize"]);
+        assert_eq!(labels(&e), ["OpenProxmox", "Ssh", "-", "Power(NodeReboot)", "Power(NodeShutdown)", "-", "Detach", "Customize"]);
         match &e[4] {
             Entry::Item { action: Some(CtxAction::Power(p)), .. } => {
                 assert_eq!(p.running_guests, 1);
@@ -433,7 +466,7 @@ mod tests {
             _ => panic!(),
         }
         // node power off: no server items even with guest power on
-        assert_eq!(labels(&entries(&s, &expert_cfg(true, false, true), "server", "s1", None)).len(), 4);
+        assert_eq!(labels(&entries(&s, &expert_cfg(true, false, true), "server", "s1", None)).len(), 5);
         // Docker rows never get power actions
         let lxc = snap(vec![guest("s1/101", GuestKind::Lxc, true, None, true)]);
         let e = entries(&lxc, &c, "container", "dk/app", Some("s1/101"));

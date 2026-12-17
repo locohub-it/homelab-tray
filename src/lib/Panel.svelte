@@ -9,7 +9,9 @@
   import { api } from "./api";
   import { app } from "./store.svelte";
   import { t, errText } from "./i18n.svelte";
-  import { iconFor, registry, TYPE_ICON } from "./icons";
+  import { TYPE_ICON } from "./icons";
+  import { displayName, iconOf, secIcon } from "./rowinfo";
+  import DetachedCard from "./DetachedCard.svelte";
   import Icon from "./Icon.svelte";
   import Dot from "./Dot.svelte";
   import Stats from "./Stats.svelte";
@@ -28,6 +30,10 @@
   let expanded = $state<Record<string, boolean>>({});
   let live = $state<Record<string, LiveData>>({});
   let visible = $state(false);
+  // The window shows the detached card instead of the panel (decided by the backend). Then only the card polls.
+  let cardMode = $state(false);
+  const cardId = $derived(app.config?.detached ?? null);
+  const showCard = $derived(cardMode && !!cardId);
 
   // Container size + guest disk: asked once each time a running container row is opened (not polled).
   let disk = $state<Record<string, ContainerDisk>>({});
@@ -61,7 +67,7 @@
 
   $effect(() => {
     const ids = Object.keys(expanded).filter((k) => expanded[k]);
-    if (!visible || ids.length === 0) return;
+    if (!visible || showCard || ids.length === 0) return;
     let stopped = false;
     let busy = false;
     const tick = async () => {
@@ -83,18 +89,6 @@
       clearInterval(h);
     };
   });
-
-  // ---- names, icons
-  function displayName(key: string, original: string): string {
-    const n = (app.config?.names[key] ?? "").trim();
-    return n || original;
-  }
-  const iconOf = (key: string, original: string, kind: "vm" | "lxc" | "docker") =>
-    iconFor(original, app.config?.icons[key], kind);
-  const secIcon = (id: string) => {
-    const c = app.config?.icons[id];
-    return c && registry[c] ? c : TYPE_ICON.server;
-  };
 
   function timeText(ms: number | null): string {
     if (!ms) return t("panel.neverUpdated");
@@ -153,6 +147,7 @@
         copyIp: t("ctx.copyIp"),
         ssh: t("ctx.ssh"),
         customize: t("ctx.customize"),
+        detach: t("ctx.detach"),
         power: powerTexts(),
       })
       .catch(() => {});
@@ -211,15 +206,27 @@
     report();
     const un1 = listen("panel-shown", () => report());
     const un2 = listen<boolean>("panel-visible", (e) => (visible = e.payload));
+    const un3 = listen<boolean>("panel-mode", (e) => (cardMode = e.payload));
+    // The first events may have been sent before we listened (card shown at start-up).
+    Promise.all([un2, un3]).then(() =>
+      api.getPanelState().then((st) => {
+        cardMode = st.card;
+        visible = st.visible;
+      }),
+    );
     return () => {
       ro.disconnect();
       un1.then((f) => f());
       un2.then((f) => f());
+      un3.then((f) => f());
     };
   });
 </script>
 
 <div class="panel" bind:this={panelEl} style:--s={scale} style:max-height="{maxH}px">
+  {#if showCard && cardId}
+    <DetachedCard id={cardId} />
+  {:else}
   <header data-tauri-drag-region={pinned ? "" : undefined} class:draggable={pinned}>
     <div class="title" data-tauri-drag-region={pinned ? "" : undefined}>
       <strong data-tauri-drag-region={pinned ? "" : undefined}>{t("app.name")}</strong>
@@ -254,6 +261,7 @@
       {/each}
     {/if}
   </div>
+  {/if}
 </div>
 
 {#snippet section(sec: Section)}

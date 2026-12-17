@@ -52,7 +52,7 @@ pub struct DockerHostConfig {
     pub attach_to: String,
 }
 
-/// Last position of the pinned panel (physical pixels, top-left corner of the window).
+/// Last position of the pinned panel and of the detached card (physical pixels, top-left corner of the window).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct PinPoint {
     pub x: f64,
@@ -195,6 +195,13 @@ pub struct AppConfig {
     /// Where the pinned panel was left (physical pixels). Not carried over by an import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_origin: Option<PinPoint>,
+    /// Live id of the machine shown as a detached card ("srv:<serverId>", "<serverId>/<vmid>", "c:<guestId>|<containerId>").
+    /// Local UI state like `pinnedOrigin`: kept by a Settings save, dropped by an import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached: Option<String>,
+    /// Where the detached card was left (physical pixels). Not carried over by an import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_origin: Option<PinPoint>,
     /// Terminal used for SSH (id from `terminal::list_terminals`; empty = first installed).
     #[serde(default)]
     pub terminal_app: String,
@@ -482,6 +489,8 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 pub fn import_config(text: &str) -> Result<AppConfig, String> {
     let mut cfg = parse_config(text)?;
     cfg.pinned_origin = None;
+    cfg.detached = None;
+    cfg.detached_origin = None;
     cfg.settings_size = None;
     cfg.disk_health_seen.clear();
     cfg.extra.remove("pinnedOrigin");
@@ -523,6 +532,8 @@ mod tests {
       "gpuMonitors":{"srv1/101":"http://10.0.0.7:9401/gpu"},
       "pinned": true,
       "pinnedOrigin":{"x":10.0,"y":20.0},
+      "detached":"srv1/100",
+      "detachedOrigin":{"x":30.0,"y":40.0},
       "terminalApp":"com.apple.Terminal",
       "menuBarIcon":"square.stack.3d.up"
     }"#;
@@ -541,6 +552,8 @@ mod tests {
         assert_eq!(c.menu_bar_icon, "stack");
         assert_eq!(c.language, "auto");
         assert_eq!(c.pinned_origin, Some(PinPoint { x: 10.0, y: 20.0 }));
+        assert_eq!(c.detached.as_deref(), Some("srv1/100"));
+        assert_eq!(c.detached_origin, Some(PinPoint { x: 30.0, y: 40.0 }));
     }
 
     #[test]
@@ -552,6 +565,7 @@ mod tests {
         assert!(!c.icons.contains_key("srv1/102"), "unknown symbol -> default");
         assert!(!c.extra.contains_key("pinnedOrigin"));
         assert!(c.pinned_origin.is_none());
+        assert!(c.detached.is_none() && c.detached_origin.is_none(), "the card of another computer is dropped");
         assert_eq!(c.servers[0].token_secret.as_deref(), Some("s3cret"), "secrets are imported");
     }
 
@@ -586,12 +600,26 @@ mod tests {
         let mut ui = stored.redacted();
         ui.names.clear(); // stale copy in the Settings window
         ui.pinned = false;
+        ui.detached = None; // stale copy
+        ui.detached_origin = None;
         ui.language = "it".into();
         let merged = stored.apply_settings(&ui);
+        assert_eq!(merged.detached.as_deref(), Some("srv1/100"));
+        assert_eq!(merged.detached_origin, Some(PinPoint { x: 30.0, y: 40.0 }));
         assert_eq!(merged.names.get("srv1/100").map(String::as_str), Some("Home"));
         assert!(merged.pinned);
         assert_eq!(merged.language, "it");
         assert_eq!(merged.servers[0].token_secret.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn detached_round_trips_and_is_omitted_when_unset() {
+        let c = parse_config(OLD).unwrap();
+        let again = parse_config(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(again.detached.as_deref(), Some("srv1/100"));
+        assert_eq!(again.detached_origin, Some(PinPoint { x: 30.0, y: 40.0 }));
+        let json = serde_json::to_string(&parse_config("{}").unwrap()).unwrap();
+        assert!(!json.contains("detached"));
     }
 
     #[test]

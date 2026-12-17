@@ -108,6 +108,7 @@ async fn run_refresh(app: &AppHandle) {
         let _ = app.emit("snapshot", &*s);
     }
     panel::update_tray(app); // alert variant / taskbar theme
+    panel::ensure_card(app); // a detached card shows up once there is data (also at start-up)
 }
 
 /// Background loop: refresh now, then every `refreshSeconds` (also while the panel is hidden) or when woken up.
@@ -451,6 +452,27 @@ pub fn hide_panel(app: AppHandle) {
     panel::hide_panel(&app);
 }
 
+/// "Back to the panel" button of the detached card.
+#[tauri::command]
+pub fn reattach_card(app: AppHandle) {
+    panel::reattach_card(&app);
+}
+
+#[derive(serde::Serialize)]
+pub struct PanelState {
+    /// the window shows the detached card
+    pub card: bool,
+    /// something is on screen (full panel or card): the UI may poll
+    pub visible: bool,
+}
+
+/// Read by the UI at start-up (it may have missed the first `panel-mode` / `panel-visible` events).
+#[tauri::command]
+pub fn get_panel_state(state: State<'_, AppState>) -> PanelState {
+    let card = state.card_mode.load(Ordering::SeqCst);
+    PanelState { card, visible: card || state.panel_visible.load(Ordering::SeqCst) }
+}
+
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     app.exit(0);
@@ -475,7 +497,9 @@ pub fn resize_panel(app: AppHandle, width: f64, height: f64) {
         .unwrap_or(900.0);
     let h = height.clamp(80.0, max_h.max(120.0));
     let _ = w.set_size(tauri::LogicalSize::new(width, h));
-    if w.is_visible().unwrap_or(false) && !app.state::<AppState>().pinned.load(Ordering::SeqCst) {
+    let st = app.state::<AppState>();
+    // Not for the card: it stays where the user put it.
+    if w.is_visible().unwrap_or(false) && !st.pinned.load(Ordering::SeqCst) && !st.card_mode.load(Ordering::SeqCst) {
         panel::position_panel(&app, &w);
     }
 }

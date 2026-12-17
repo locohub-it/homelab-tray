@@ -58,6 +58,9 @@ export interface AppConfig {
   /** id of the terminal used for SSH (see list_terminals); empty = first installed */
   terminalApp: string;
   pinnedOrigin?: { x: number; y: number } | null;
+  /** live id of the machine shown as the detached card (set by the backend, not by the Settings window) */
+  detached?: string | null;
+  detachedOrigin?: { x: number; y: number } | null;
   menuBarIcon: "rack" | "stack" | "drive" | "chip" | "home" | "cube" | "pulse" | "cloud" | string;
   language: string;
   /** owned by the backend: last disk level notified, per disk (the Settings window never changes it) */
